@@ -1,0 +1,93 @@
+{
+  "name": "dedev",
+  "displayName": "Dedev",
+  "description": "Dedev ile canlı P2P kod paylaşımı: kim hangi dosyada, gelen değişiklikler, bekleyen sürümler, birleştirme ve çakışma ekranı.",
+  "version": "2.0.0",
+  "publisher": "dedev",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "p2p",
+    "collaboration",
+    "live share",
+    "dedev"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "scripts": {
+    "test": "node --test test/unit.test.js"
+  },
+  "contributes": {
+    "commands": [
+      { "command": "dedev.menu", "title": "Menü", "category": "Dedev" },
+      { "command": "dedev.shareFolder", "title": "Bu klasörü paylaş", "category": "Dedev", "icon": "$(broadcast)" },
+      { "command": "dedev.shareFile", "title": "Bu dosyayı paylaş", "category": "Dedev" },
+      { "command": "dedev.join", "title": "Koda katıl…", "category": "Dedev" },
+      { "command": "dedev.copyCode", "title": "Kodu kopyala", "category": "Dedev" },
+      { "command": "dedev.copyInvite", "title": "Daveti kopyala (KOD@ip:port)", "category": "Dedev" },
+      { "command": "dedev.leave", "title": "Oturumdan ayrıl / paylaşımı bitir", "category": "Dedev" },
+      { "command": "dedev.showIncoming", "title": "Gelen sürümle farkları yan yana gör", "category": "Dedev" },
+      { "command": "dedev.mergeNow", "title": "Gelen sürümü kaydetmeden şimdi birleştir", "category": "Dedev" },
+      { "command": "dedev.ignoreIncoming", "title": "Gelen sürümü yok say", "category": "Dedev" },
+      { "command": "dedev.rollback", "title": "Son birleştirmeyi geri al", "category": "Dedev" },
+      { "command": "dedev.openMergeEditor", "title": "Birleştirme ekranını aç", "category": "Dedev" },
+      { "command": "dedev.keepDeleted", "title": "Silinen dosyada kendi kopyamı koru", "category": "Dedev" },
+      { "command": "dedev.acceptDelete", "title": "Silinen dosyayı bende de sil", "category": "Dedev" },
+      { "command": "dedev.reconnect", "title": "Motora yeniden bağlan", "category": "Dedev" },
+      { "command": "dedev.startEngine", "title": "Motoru başlat", "category": "Dedev" },
+      { "command": "dedev.showLog", "title": "Etkinlik kaydını göster", "category": "Dedev" }
+    ],
+    "menus": {
+      "explorer/context": [
+        { "command": "dedev.shareFolder", "when": "explorerResourceIsFolder", "group": "7_dedev" },
+        { "command": "dedev.shareFile", "when": "!explorerResourceIsFolder", "group": "7_dedev" }
+      ]
+    },
+    "configuration": {
+      "title": "Dedev",
+      "properties": {
+        "dedev.profile": {
+          "type": "string",
+          "default": "",
+          "description": "Dedev'i --profil ile çalıştırıyorsan aynı profil adı (aynı bilgisayarda ikinci kopya için)."
+        },
+        "dedev.notifications": {
+          "type": "boolean",
+          "default": true,
+          "description": "Birleştirme ve geri alma gibi olaylar için bildirim göster. Bekleyen sürümler her zaman dosyanın üstündeki çubukta görünür."
+        },
+        "dedev.autoOpenMergeEditor": {
+          "type": "boolean",
+          "default": true,
+          "description": "Aynı satırlar farklı değiştirildiğinde VS Code birleştirme ekranını otomatik aç."
+        },
+        "dedev.highlightChanges": {
+          "type": "boolean",
+          "default": true,
+          "description": "Başkasının değiştirdiği satırları kısa süre parlat."
+        },
+        "dedev.ghostText": {
+          "type": "boolean",
+          "default": true,
+          "description": "Değişen satırların sağına kimin güncellediğini silik yazıyla yaz."
+        },
+        "dedev.showPresence": {
+          "type": "boolean",
+          "default": true,
+          "description": "Diğerlerinin çalıştığı satırları kenar çubuğunda renkli şeritle göster."
+        },
+        "dedev.engineCommand": {
+          "type": "string",
+          "default": "",
+          "description": "Motor çalışmıyorsa 'Dedev: Motoru başlat' komutunun çalıştıracağı komut (ör. C:\\Araclar\\Dedev.exe --gizli)."
+        }
+      }
+    }
+  }
+}

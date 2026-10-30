@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+*.spec
+dedev.ico
+selftest.txt
+*.vsix
+node_modules/
+.vscode/
+.idea/
+.env
+.env.*

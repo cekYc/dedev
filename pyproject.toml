@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dedev"
+dynamic = ["version"]
+description = "Geliştiriciler için eşler arası (P2P) canlı klasör ve dosya paylaşımı - Windows sistem tepsisi uygulaması ve VS Code eklentisi"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["cryptography>=41", "Pillow>=9.4", "pystray>=0.19"]
+
+[project.gui-scripts]
+dedev = "dedev.__main__:main"
+
+[project.scripts]
+dedev-konsol = "dedev.__main__:main"
+
+[tool.setuptools]
+packages = ["dedev"]
+
+[tool.setuptools.dynamic]
+version = { attr = "dedev.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

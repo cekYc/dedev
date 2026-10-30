@@ -1,0 +1,57 @@
+"""One-time session codes and the keys derived from them."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+
+ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base32: no I, L, O, U
+CODE_LENGTH = 8
+DEFAULT_PORT = 47800
+
+# Characters people (and Turkish keyboards) type instead of the real ones.
+_LOOKALIKES = {"O": "0", "I": "1", "L": "1", "İ": "1"}
+
+
+class InvalidCode(ValueError):
+    pass
+
+
+def generate() -> str:
+    return "".join(secrets.choice(ALPHABET) for _ in range(CODE_LENGTH))
+
+
+def pretty(code: str) -> str:
+    return f"{code[:4]}-{code[4:]}"
+
+
+def normalize(text: str) -> str:
+    chars = [c for c in text.upper() if not c.isspace() and c not in "-_."]
+    code = "".join(_LOOKALIKES.get(c, c) for c in chars)
+    if len(code) != CODE_LENGTH or any(c not in ALPHABET for c in code):
+        raise InvalidCode(f"Geçersiz kod: {text.strip()!r} (ör. K7QM-2XPA)")
+    return code
+
+
+def parse_address(text: str) -> tuple[str, int]:
+    text = text.strip()
+    host, sep, port = text.rpartition(":")
+    if sep and port.isdigit() and host:
+        return host.strip("[]"), int(port)
+    if not text:
+        raise InvalidCode("Adres boş")
+    return text, DEFAULT_PORT
+
+
+def parse_invite(text: str) -> tuple[str, tuple[str, int] | None]:
+    """'K7QM-2XPA' or 'K7QM-2XPA@192.168.1.20:47800' -> (code, address)."""
+    code_part, sep, addr_part = text.strip().partition("@")
+    return normalize(code_part), parse_address(addr_part) if sep else None
+
+
+def derive(code: str) -> tuple[bytes, str]:
+    """Session key (slow KDF, resists offline guessing) and public session id."""
+    key = hashlib.scrypt(code.encode("ascii"), salt=b"dedev/session/v1",
+                         n=2 ** 14, r=8, p=1, dklen=32)
+    sid = hmac.new(key, b"dedev/sid", hashlib.sha256).hexdigest()[:32]
+    return key, sid
