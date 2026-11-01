@@ -21,8 +21,12 @@ def test_code_generation_and_normalization():
 
 def test_parse_invite():
     assert codes.parse_invite("k7qm-2xpa") == ("K7QM2XPA", None)
-    assert codes.parse_invite("K7QM-2XPA@192.168.1.5:5000") == ("K7QM2XPA", ("192.168.1.5", 5000))
-    assert codes.parse_invite("K7QM-2XPA@pc.local") == ("K7QM2XPA", ("pc.local", codes.DEFAULT_PORT))
+    assert codes.parse_invite("K7QM-2XPA@192.168.1.5:5000") == ("K7QM2XPA", [("192.168.1.5", 5000)])
+    assert codes.parse_invite("K7QM-2XPA@pc.local") == ("K7QM2XPA", [("pc.local", codes.DEFAULT_PORT)])
+    assert codes.parse_invite("K7QM-2XPA@192.168.1.5:47800,88.12.34.56:47801") == (
+        "K7QM2XPA", [("192.168.1.5", 47800), ("88.12.34.56", 47801)])
+    with pytest.raises(codes.InvalidCode):
+        codes.parse_invite("K7QM-2XPA@,")
 
 
 def test_derive_is_deterministic():

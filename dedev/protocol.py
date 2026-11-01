@@ -203,10 +203,21 @@ async def server_handshake(reader, writer, lookup):
     return channel, session
 
 
+CONNECT_STAGGER = 0.3
+
+
 async def connect(addresses, sid: str, key: bytes):
-    """Try each (host, port) in turn; return (Channel, address) of the first that works."""
+    """Return (Channel, address) of the first (host, port) that works.
+
+    Addresses are tried in order but without waiting for each to time out: the
+    next one starts CONNECT_STAGGER seconds later (an invite lists the local and
+    the public address; from another network the local one never answers).
+    """
+    addresses = list(addresses)
     errors = []
-    for address in addresses:
+
+    async def attempt(address, delay):
+        await asyncio.sleep(delay)
         writer = None
         try:
             reader, writer = await asyncio.wait_for(asyncio.open_connection(*address), CONNECT_TIMEOUT)
@@ -216,6 +227,25 @@ async def connect(addresses, sid: str, key: bytes):
             errors.append(exc)
             if writer is not None:
                 writer.close()
+            raise
+
+    tasks = [asyncio.ensure_future(attempt(a, i * CONNECT_STAGGER)) for i, a in enumerate(addresses)]
+    winner = None
+    try:
+        for next_done in asyncio.as_completed(tasks):
+            try:
+                winner = await next_done
+                break
+            except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ProtocolError):
+                continue
+    finally:
+        for task in tasks:
+            task.cancel()
+        for result in await asyncio.gather(*tasks, return_exceptions=True):
+            if isinstance(result, tuple) and result is not winner:
+                result[0].close()  # a second address that worked too
+    if winner is not None:
+        return winner
     # Prefer the most meaningful error (wrong code beats "connection refused").
     for cls in (AuthError, VersionMismatch, SessionNotFound, ProtocolError):
         for exc in errors:

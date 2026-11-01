@@ -39,6 +39,7 @@ class Config:
     side_mode: str = SIDE_SHADOW
     notifications: bool = True
     editor_bridge: bool = True  # local bridge for the VS Code extension
+    internet: bool = False      # while sharing: open the port on the router (UPnP/NAT-PMP) + STUN
     path: str = ""
 
     def __post_init__(self):

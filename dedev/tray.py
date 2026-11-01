@@ -62,6 +62,8 @@ class Tray:
             Item("Gelen değişiklikler", Menu(*[policy_item(p, l) for p, l in POLICY_LABELS])),
             Item("Yan dosyaları .dedev/gelen içinde tut", self._post("side_mode"),
                  checked=lambda item: config.side_mode == SIDE_SHADOW),
+            Item("İnternetten katılıma izin ver (port aç)", self._post("internet"),
+                 checked=lambda item: config.internet),
             Item("Bildirimleri göster", self._post("notifications"),
                  checked=lambda item: config.notifications),
             Item("Windows ile başlat", self._post("autostart"),

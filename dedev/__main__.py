@@ -34,6 +34,9 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--yan", choices=("gizli", "gorunur"),
                          help="yan dosyalar: gizli (.dedev/gelen, varsayılan) ya da gorunur (a_isim.py)")
         sub.add_argument("--koprusuz", action="store_true", help="VS Code köprüsünü açma")
+        sub.add_argument("--internet", action="store_true",
+                         help="paylaşırken yönlendiricide port aç (UPnP/NAT-PMP) ve genel adresi "
+                              "STUN ile öğren")
         sub.add_argument("--profil", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     return parser
 

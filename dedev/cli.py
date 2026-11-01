@@ -33,6 +33,8 @@ def run(args) -> int:
         config.policy = args.politika
     if args.yan:
         config.side_mode = SIDE_CHOICES[args.yan]
+    if args.internet:
+        config.internet = True
     events: queue.Queue = queue.Queue()
     bridge_dir = app_dir(args.profil) if config.editor_bridge and not args.koprusuz else None
     engine = Engine(config, lambda kind, data: events.put((kind, data)), bridge_dir=bridge_dir)

@@ -53,14 +53,15 @@ def free_udp_port():
 
 class Peer:
     def __init__(self, name, policy="direct", editor_state=None, side_mode="visible",
-                 bridge_dir=None):
-        self.config = Config(name=name, policy=policy, side_mode=side_mode)
+                 bridge_dir=None, internet=False, nat_options=None):
+        self.config = Config(name=name, policy=policy, side_mode=side_mode, internet=internet)
         self.events = []
         self.engine = Engine(
             self.config, lambda kind, data: self.events.append((kind, data)),
             editor_state=editor_state or (lambda path: None), poll_interval=0.03,
             tcp_port=0, discovery_port=free_udp_port(),
-            bridge_dir=str(bridge_dir) if bridge_dir else None, bridge_port=0)
+            bridge_dir=str(bridge_dir) if bridge_dir else None, bridge_port=0,
+            nat_options=nat_options)
         self.engine.start()
 
     def call(self, coro, timeout=15):

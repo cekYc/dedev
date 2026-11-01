@@ -146,6 +146,13 @@ class App:
                 SIDE_SHADOW if self.shadow_var.get() else SIDE_VISIBLE),
             text="Yan dosyaları proje dışında tut (.dedev/gelen): derleyici ve linter'lar görmez"
         ).pack(anchor="w", pady=(6, 0))
+        self.internet_var = tk.BooleanVar(value=self.config.internet)
+        ttk.Checkbutton(
+            outer, variable=self.internet_var,
+            command=lambda: self.set_internet(self.internet_var.get()),
+            text="İnternetten katılıma izin ver: paylaşırken yönlendiricide port aç (UPnP/NAT-PMP) "
+                 "ve genel adresini öğren (STUN)"
+        ).pack(anchor="w")
         self.policy_help = ttk.Label(outer, foreground=MUTED, wraplength=720, justify="left")
         self.policy_help.pack(fill="x", pady=(2, 6))
         self._show_policy_help()
@@ -278,6 +285,9 @@ class App:
     def _on_log(self, text: str, level: str = "info") -> None:
         self._append_log(text, level)
 
+    def _on_network(self, **_status) -> None:
+        self._show_footer()
+
     def _on_notify(self, title: str, text: str, editor: bool = False, **_details) -> None:
         self._append_log(f"{title}: {text}", "notify")
         # Shown inside VS Code already when its extension covers the file.
@@ -307,6 +317,8 @@ class App:
             self.code_entry.focus_set()
         elif action == "policy":
             self.set_policy(args[0])
+        elif action == "internet":
+            self.set_internet(not self.config.internet)
         elif action == "side_mode":
             self.set_side_mode(SIDE_VISIBLE if self.config.side_mode == SIDE_SHADOW else SIDE_SHADOW)
         elif action == "notifications":
@@ -513,6 +525,14 @@ class App:
         if self.tray is not None:
             self.tray.refresh_menu()
 
+    def set_internet(self, enabled: bool) -> None:
+        self.config.internet = enabled
+        self.config.save()
+        self.internet_var.set(enabled)
+        self._run(self.engine.set_internet(enabled))
+        if self.tray is not None:
+            self.tray.refresh_menu()
+
     def set_side_mode(self, mode: str) -> None:
         self.config.side_mode = mode
         self.config.save()
@@ -637,6 +657,14 @@ class App:
         bridge = self.engine.bridge
         footer += (f"  ·  VS Code köprüsü: açık (port {bridge.port})" if bridge is not None
                    else "  ·  VS Code köprüsü: kapalı")
+        network = self.engine.network
+        footer += {
+            "working": "  ·  İnternet: port açılıyor…",
+            "open": f"  ·  İnternet: açık ({network['address']}, {network['method']})",
+            "direct": f"  ·  İnternet: doğrudan ({network['address']})",
+            "failed": "  ·  İnternet: port açılamadı",
+            "cgnat": "  ·  İnternet: operatör NAT'ı (CGNAT)",
+        }.get(network["state"], "")
         self.footer.configure(text=footer)
 
     def _show_policy_help(self) -> None:

@@ -11,6 +11,7 @@ the ``on_event(kind, data)`` callback (called from the engine thread):
   ask             data["session"], data["rel"], data["file"], data["author"]: somebody
                   deleted a file that may have unsaved changes here; answer with
                   resolve_delete()
+  network         data: internet reachability while sharing (see nat.PortMapper.status)
   activity, remote_change, conflict: details for editor extensions (see bridge.py)
 """
 from __future__ import annotations
@@ -22,10 +23,10 @@ import os
 import threading
 import time
 
-from . import codes, discovery, editors, files, protocol, workspace
+from . import codes, discovery, editors, files, nat, protocol, workspace
 from .bridge import BRIDGE_PORT, Bridge
 from .host import MAX_PRESENCE_FILES, HostSession
-from .sync import POLL_INTERVAL, JoinError, SyncClient
+from .sync import POLL_INTERVAL, JoinError, SyncClient, spawn
 
 MAX_AUTH_FAILURES = 10
 SCAN_FACTOR = 4  # a shared folder is scanned every SCAN_FACTOR poll intervals
@@ -41,7 +42,7 @@ class Engine:
     def __init__(self, config, on_event=None, *, editor_state=editors.file_state,
                  poll_interval: float = POLL_INTERVAL, tcp_port: int = codes.DEFAULT_PORT,
                  discovery_port: int = discovery.DISCOVERY_PORT, bridge_dir: str | None = None,
-                 bridge_port: int = BRIDGE_PORT):
+                 bridge_port: int = BRIDGE_PORT, nat_options: dict | None = None):
         self.config = config
         self.on_event = on_event or (lambda kind, data: None)
         self.editor_state = editor_state
@@ -51,12 +52,16 @@ class Engine:
         self.discovery_port = discovery_port
         self.bridge_dir = bridge_dir  # None: no editor bridge
         self.bridge_port = bridge_port
+        self.nat_options = nat_options or {}  # PortMapper arguments (tests use fake routers)
 
         self.loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self.hosted: dict[str, HostSession] = {}
         self.clients: dict[int, SyncClient] = {}
         self.bridge: Bridge | None = None
+        self.mapper: nat.PortMapper | None = None
+        self._map_task: asyncio.Task | None = None
+        self.network = {"state": "off", "address": "", "method": "", "detail": ""}
         self.port: int | None = None
         self._server: asyncio.AbstractServer | None = None
         self._responder: discovery.Responder | None = None
@@ -142,15 +147,19 @@ class Engine:
                   editor=editor)
 
     def invite(self, code: str) -> str:
-        """Invite with an explicit address, for peers outside the local network."""
+        """Invite with explicit addresses, for peers outside the local network:
+        KOD@local:port, plus the public address when the port is open to the internet."""
         now = time.monotonic()
         if now - self._addresses_checked > 30:
             self._addresses = discovery.local_ipv4_addresses()
             self._addresses_checked = now
-        addresses = self._addresses
-        if not addresses or not self.port:
+        if not self.port:
             return codes.pretty(code)
-        return f"{codes.pretty(code)}@{addresses[0]}:{self.port}"
+        targets = [f"{self._addresses[0]}:{self.port}"] if self._addresses else []
+        public = self.mapper.address if self.mapper is not None else None
+        if public is not None:
+            targets.append(f"{public[0]}:{public[1]}")
+        return f"{codes.pretty(code)}@{','.join(targets)}" if targets else codes.pretty(code)
 
     # --------------------------------------------------------- editor state
 
@@ -253,14 +262,14 @@ class Engine:
     async def join(self, invite: str) -> dict:
         """Find and connect to a session. Then call start_join() with a local path."""
         try:
-            code, address = codes.parse_invite(invite)
+            code, given = codes.parse_invite(invite)
         except codes.InvalidCode as exc:
             raise JoinError(str(exc)) from exc
         key, sid = await asyncio.to_thread(codes.derive, code)
         if sid in self.hosted:
             raise JoinError("Bu oturumu zaten sen paylaşıyorsun.")
-        if address is not None:
-            addresses = [address]
+        if given is not None:
+            addresses = given
         else:
             addresses = await discovery.find(sid, port=self.discovery_port)
             if not addresses:
@@ -270,7 +279,7 @@ class Engine:
                     "biçiminde gir.")
         client = SyncClient(self, code=code, key=key, sid=sid, role="guest",
                             addresses=addresses, name=self.config.name,
-                            rediscover=address is None)
+                            rediscover=given is None)
         self.clients[client.id] = client
         try:
             await client.connect()
@@ -369,8 +378,11 @@ class Engine:
             self._responder = None
             self.log(f"Ağda keşif başlatılamadı ({exc}); katılımcılar daveti "
                      "KOD@ip:port biçiminde girebilir.", "warn")
+        if self.config.internet:
+            self._open_to_internet()
 
     async def _stop_listening(self) -> None:
+        await self._close_to_internet()
         if self._responder is not None:
             self._responder.close()
             self._responder = None
@@ -378,6 +390,52 @@ class Engine:
             self._server.close()
             self._server = None
             self.port = None
+
+    # -------------------------------------------------------------- internet
+
+    async def set_internet(self, enabled: bool) -> None:
+        """Turn internet sharing on or off (takes effect at once while sharing)."""
+        self.config.internet = enabled
+        if enabled and self._server is not None and self.mapper is None:
+            self._open_to_internet()
+        elif not enabled:
+            await self._close_to_internet()
+
+    def _open_to_internet(self) -> None:
+        self.mapper = nat.PortMapper(self.port, **self.nat_options)
+        self._set_network(dict(self.mapper.status))
+        self._map_task = spawn(self._map_port(self.mapper))
+
+    async def _map_port(self, mapper: nat.PortMapper) -> None:
+        status = await mapper.open()  # in threads: several seconds at worst
+        if self.mapper is not mapper:  # stopped sharing meanwhile
+            await mapper.close()
+            return
+        self._set_network(status)
+        if status["state"] in ("open", "direct"):
+            self.log(f"İnternetten katılım açık: {status['address']} ({status['detail']})")
+            for client in self.clients.values():
+                if client.role == "host" and client.state != "ended":
+                    self.log(f"{client.file_name} için davet: {self.invite(client.code)}")
+                    client._publish(now=True)
+        else:
+            self.log(f"İnternetten katılım hazırlanamadı: {status['detail']}", "warn")
+
+    async def _close_to_internet(self) -> None:
+        mapper, self.mapper = self.mapper, None
+        if mapper is None:
+            return
+        task = self._map_task
+        if task is not None and not task.done():
+            # Still asking the router: _map_port removes the mapping itself once it is made.
+            await asyncio.wait({task}, timeout=10)
+        else:
+            await mapper.close()
+        self._set_network({"state": "off", "address": "", "method": "", "detail": ""})
+
+    def _set_network(self, status: dict) -> None:
+        self.network = status
+        self.emit("network", **status)
 
     def _lookup(self, sid):
         host = self.hosted.get(sid) if isinstance(sid, str) else None

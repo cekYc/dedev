@@ -149,9 +149,20 @@ Ayrıntılar ve ayarlar: [vscode/README.md](vscode/README.md).
   (port 47777) bulur, ardından TCP ile bağlanır (47800 ve sonrası).
 - **Farklı ağlar:** Paylaşınca (ve *Kodu kopyala*'ya basınca) etkinlik kaydında
   `KOD@ip:port` biçiminde bir davet görünür, ör. `K7QM-2XPA@192.168.1.20:47800`.
-  Katılan kişi bunu kod alanına yazar. İnternet üzerinden çalışmak için iki bilgisayarın
-  birbirine ulaşabilmesi gerekir. En kolayı Tailscale, ZeroTier veya Radmin VPN gibi bir
-  sanal ağdır; ya da paylaşanın modeminde port yönlendirmesi yapılır.
+  Katılan kişi bunu kod alanına yazar.
+- **İnternetten katılım (isteğe bağlı):** Pencerede ya da tepsi menüsünde *İnternetten
+  katılıma izin ver* açıksa (konsolda `--internet`), paylaşım sürerken Dedev yönlendiriciden
+  oturum portunu açmasını ister: önce UPnP-IGD, olmazsa NAT-PMP. Genel adresini STUN ile
+  öğrenir (`stun.l.google.com`, `stun.cloudflare.com`). Davet o zaman iki adres taşır:
+  `K7QM-2XPA@192.168.1.20:47800,88.12.34.56:47800`. Katılan taraf adresleri sırayla ama
+  birbirini beklemeden dener; aynı ağdaki yerel adrese, uzaktaki genel adrese bağlanır.
+  Port eşlemesi saatlik kiralanır, paylaşım sürdükçe yenilenir ve paylaşım bitince ya da
+  ayar kapatılınca kaldırılır. Pencerenin altındaki satır durumu gösterir.
+  - Yönlendirici UPnP/NAT-PMP'ye izin vermiyorsa elle port yönlendirmesi yap (47800/TCP).
+  - İnternet sağlayıcın ikinci bir NAT kullanıyorsa (CGNAT: yönlendiricinin dış adresi bile
+    özel bir adres) evde port açmak işe yaramaz; Dedev bunu fark edip söyler. Bu durumda ve
+    şirket ağlarında en kolayı Tailscale, ZeroTier veya Radmin VPN gibi bir sanal ağdır.
+  - Ayar kapalıyken yönlendiriciye ve STUN sunucularına hiçbir şey gönderilmez.
 - **Güvenlik duvarı:** İlk paylaşımda Windows "erişime izin ver" diye sorar.
   *Özel ağlar* için izin verin. Ağınız *Ortak* olarak işaretliyse ya onu da işaretleyin
   ya da ağı *Özel* yapın.
@@ -168,6 +179,7 @@ python -m dedev paylas proje/ --ad eray                     # bütün klasör
 python -m dedev paylas a.py --ad eray                       # tek dosya
 python -m dedev katil K7QM-2XPA --ad melih                  # bu klasöre, aynı adla
 python -m dedev katil K7QM-2XPA@192.168.1.20:47800 ~/kod/proje --politika side --yan gorunur
+python -m dedev paylas proje/ --internet                    # yönlendiricide portu da aç
 ```
 
 Konsol modunda biri, sende kaydedilmemiş olabilecek bir dosyayı silerse kopyan korunur.
@@ -189,8 +201,9 @@ Ayarlar, günlük dosyası ve köprü bilgisi `%APPDATA%\Dedev\` klasöründedir
   Farklı (komşu olsalar bile) satırlardaki değişiklikler otomatik birleştirilir.
 - Her işletim sisteminde geçerli olmayan adlar (`aux.c`, `a:b.txt`, sonu nokta ile bitenler)
   paylaşılmaz; sembolik bağlantıların içine girilmez.
-- Farklı ağlar arasında NAT delme (STUN / UDP hole punching) henüz yok; davetle
-  (`KOD@ip:port`) ve sanal ağ ya da port yönlendirmeyle bağlanılır.
+- Sunucu olmadığı için gerçek NAT delme (iki tarafın da arkasında NAT olduğu UDP hole
+  punching) yapılamaz: buluşturacak üçüncü bir taraf yok. Uzaktan katılım için paylaşanın
+  portu açılabilmeli (UPnP/NAT-PMP ya da elle) ya da sanal ağ kullanılmalı. Yalnızca IPv4.
 - Dedev 2 ile 1.x sürümleri birbirine bağlanamaz (protokol sürümü 2).
 
 ## Geliştirme
@@ -213,6 +226,7 @@ DEDEV_PYTHON=python node vscode/test/integration/run.js   # gerçek VS Code içi
 | `dedev/bridge.py` | VS Code eklentisi için yerel köprü (127.0.0.1, belirteçli) |
 | `dedev/protocol.py` | Kodla karşılıklı doğrulama, AES-GCM şifreli mesajlaşma |
 | `dedev/discovery.py` | Yerel ağda kodla oturum bulma (UDP yayını) |
+| `dedev/nat.py` | İnternetten katılım: UPnP-IGD / NAT-PMP port eşleme, STUN ile genel adres, CGNAT tespiti |
 | `dedev/editors.py` | Pencere başlığından kaydedilmemiş değişiklik tahmini (eklenti yoksa) |
 | `dedev/engine.py` | Oturumları arka planda (asyncio) çalıştıran motor |
 | `dedev/app.py`, `dedev/tray.py` | Tkinter penceresi ve sistem tepsisi simgesi |

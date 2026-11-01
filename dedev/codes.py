@@ -43,10 +43,16 @@ def parse_address(text: str) -> tuple[str, int]:
     return text, DEFAULT_PORT
 
 
-def parse_invite(text: str) -> tuple[str, tuple[str, int] | None]:
-    """'K7QM-2XPA' or 'K7QM-2XPA@192.168.1.20:47800' -> (code, address)."""
+def parse_invite(text: str) -> tuple[str, list[tuple[str, int]] | None]:
+    """'K7QM-2XPA' -> (code, None); 'K7QM-2XPA@192.168.1.20:47800,88.1.2.3:47800' ->
+    (code, [addresses]): the local address for the same network, the public one for others."""
     code_part, sep, addr_part = text.strip().partition("@")
-    return normalize(code_part), parse_address(addr_part) if sep else None
+    if not sep:
+        return normalize(code_part), None
+    addresses = [parse_address(a) for a in addr_part.split(",") if a.strip()]
+    if not addresses:
+        raise InvalidCode("Adres boş")
+    return normalize(code_part), addresses
 
 
 def derive(code: str) -> tuple[bytes, str]:
