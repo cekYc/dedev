@@ -1,5 +1,8 @@
 # Dedev
 
+[![GitHub Release](https://img.shields.io/github/v/release/cekYc/dedev?color=blue&label=Son%20S%C3%BCr%C3%BCm)](https://github.com/cekYc/dedev/releases/latest)
+[![Windows İndir](https://img.shields.io/badge/%C4%B0ndir-Dedev.exe-brightgreen?logo=windows)](https://github.com/cekYc/dedev/releases/latest/download/Dedev.exe)
+
 Geliştiricilerin aynı proje üzerinde **canlı** çalışabilmesi için, Windows sistem
 tepsisinde duran **eşler arası (P2P)** paylaşım uygulaması ve onun VS Code eklentisi.
 Sunucu yok: paylaşan kişinin bilgisayarı oturumu yönetir, diğerleri tek seferlik kodla
@@ -36,16 +39,21 @@ doğrudan ona bağlanır. Bütün bir proje klasörü (ya da tek bir dosya) payl
 - **Şifreli bağlantı.** Kodun kendisi ağda hiç dolaşmaz. İki taraf da kodu bildiğini
   kanıtlar (HMAC), ardından tüm trafik AES-256-GCM ile şifrelenir.
 
-## Kurulum
+## Kurulum ve İndirme
 
-### Hazır `Dedev.exe` ve VS Code eklentisi
+### 📥 Hazır İndir (GitHub Releases)
 
-GitHub Actions her push'ta Windows için tek dosyalık `Dedev.exe` ve VS Code eklentisini
-derler: depoda **Actions → CI → son çalıştırma → Artifacts → `Dedev-windows`** ve
-**`Dedev-vscode`**. `Dedev.exe`'yi indirip çalıştırman yeterli. İmzasız olduğu için ilk
-açılışta SmartScreen uyarısı çıkabilir: *Ek bilgi → Yine de çalıştır*. Bazı antivirüsler
-PyInstaller ile paketlenmiş programları yanlışlıkla işaretleyebilir; bu durumda kaynak koddan
-çalıştırabilirsin. Eklentiyi VS Code'da *Extensions → … → Install from VSIX…* ile kur.
+Herhangi bir derleme veya Python kurulumuna gerek yoktur. En son kararlı sürümü doğrudan **[GitHub Releases](https://github.com/cekYc/dedev/releases/latest)** sayfasından indirebilirsiniz:
+
+| Dosya | Açıklama | Doğrudan İndir |
+|---|---|---|
+| **Dedev.exe** | Windows masaüstü uygulaması (Tek dosya, taşınabilir) | [⬇️ Dedev.exe İndir](https://github.com/cekYc/dedev/releases/latest/download/Dedev.exe) |
+| **Dedev-windows-x64.zip** | Windows arşivi (.zip olarak paketlenmiş) | [⬇️ Dedev-windows-x64.zip İndir](https://github.com/cekYc/dedev/releases/latest/download/Dedev-windows-x64.zip) |
+| **dedev-vscode-*.vsix** | VS Code eklenti paketi | [⬇️ Releases Sayfasından İndir](https://github.com/cekYc/dedev/releases/latest) |
+
+> **İpucu (Windows SmartScreen):** Uygulama açık kaynak ve imzasız olduğu için ilk açılışta SmartScreen uyarısı çıkarsa: *Ek bilgi → Yine de çalıştır* seçeneğine tıklayın.
+> 
+> **VS Code Eklentisi:** .vsix dosyasını indirdikten sonra VS Code içinde *Extensions (Ctrl+Shift+X) → sağ üst ... menüsü → Install from VSIX...* ile kolayca kurabilirsiniz.
 
 Kendin derlemek için (Python 3.9+ kurulu olmalı):
 
