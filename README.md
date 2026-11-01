@@ -149,7 +149,13 @@ Ayrıntılar ve ayarlar: [vscode/README.md](vscode/README.md).
   (port 47777) bulur, ardından TCP ile bağlanır (47800 ve sonrası).
 - **Farklı ağlar:** Paylaşınca (ve *Kodu kopyala*'ya basınca) etkinlik kaydında
   `KOD@ip:port` biçiminde bir davet görünür, ör. `K7QM-2XPA@192.168.1.20:47800`.
-  Katılan kişi bunu kod alanına yazar.
+  Katılan kişi bunu kod alanına yazar. Uzaktaki arkadaşlarla en kolay yol bir sanal ağdır
+  (Tailscale, ZeroTier, Radmin VPN, Hamachi): herkes aynı sanal ağa girer, davet bilgisayarın
+  sanal ağ adreslerini de kendiliğinden içerir, ör.
+  `K7QM-2XPA@192.168.1.20:47800,100.101.102.103:47800`. Katılan taraf hepsini aynı anda
+  dener ve ulaşabildiğine bağlanır; adresi elle değiştirmek gerekmez. Sanal ağ adresi
+  pencerenin alt satırında görünür. Radmin VPN ve Hamachi yerel ağ gibi davrandığı için
+  orada çoğunlukla yalnızca kod da yeter (Dedev oturumu o ağın yayın adresinde de arar).
 - **İnternetten katılım (isteğe bağlı):** Pencerede ya da tepsi menüsünde *İnternetten
   katılıma izin ver* açıksa (konsolda `--internet`), paylaşım sürerken Dedev yönlendiriciden
   oturum portunu açmasını ister: önce UPnP-IGD, olmazsa NAT-PMP. Genel adresini STUN ile
@@ -158,6 +164,13 @@ Ayrıntılar ve ayarlar: [vscode/README.md](vscode/README.md).
   birbirini beklemeden dener; aynı ağdaki yerel adrese, uzaktaki genel adrese bağlanır.
   Port eşlemesi saatlik kiralanır, paylaşım sürdükçe yenilenir ve paylaşım bitince ya da
   ayar kapatılınca kaldırılır. Pencerenin altındaki satır durumu gösterir.
+  - **IPv6:** IPv6'da NAT yoktur, CGNAT da IPv6'yı etkilemez. Bu ayar açıkken Dedev IPv6'da
+    da dinler ve bilgisayarın genel IPv6 adreslerini davete ekler
+    (`…,[2a00:1d34::17b6]:47800`). Arkadaşının bağlantısında da IPv6 olmalı. Ev modemleri
+    dışarıdan gelen IPv6 bağlantılarını çoğunlukla engeller: modem UPnP ile izin vermeyi
+    destekliyorsa (IGD v2) Dedev bunu ister ve paylaşım bitince geri alır; desteklemiyorsa
+    çalışıp çalışmaması modemin güvenlik duvarı ayarına bağlıdır (alt satırda "modem izin
+    veriyorsa çalışır" yazar). İlk seferde bir arkadaşınla deneyin.
   - Yönlendirici UPnP/NAT-PMP'ye izin vermiyorsa elle port yönlendirmesi yap (47800/TCP).
   - İnternet sağlayıcın ikinci bir NAT kullanıyorsa (CGNAT: yönlendiricinin dış adresi bile
     özel bir adres) evde port açmak işe yaramaz; Dedev bunu fark edip söyler. Bu durumda ve
@@ -168,7 +181,19 @@ Ayrıntılar ve ayarlar: [vscode/README.md](vscode/README.md).
   ya da ağı *Özel* yapın.
 - **VS Code köprüsü:** Yalnızca `127.0.0.1` üzerinde dinler (47870 ve dolu ise rastgele
   port). Port ve belirteç `%APPDATA%\Dedev\bridge.json` dosyasındadır.
-- Hatalı kodla art arda bağlanmaya çalışan adresler bir dakika engellenir.
+- Hatalı kodla art arda bağlanmaya çalışan adresler bir dakika engellenir (IPv6'da adresin
+  bütün /64 bloğu, çünkü orada adres değiştirmek kolaydır).
+
+### Uzaktaki arkadaşlarla Radmin VPN üzerinden
+
+Herkes Windows kullanıyorsa en kolay yol budur; hesap açmak gerekmez.
+
+1. **Sen:** radmin-vpn.com adresinden Radmin VPN'i indir, kur ve aç → *Ağ → Yeni ağ oluştur*
+   → bir ağ adı (ör. `dedev-eray`) ve şifre yaz.
+2. **Her arkadaşın:** Radmin VPN'i kurar → *Ağ → Mevcut ağa katıl* → aynı ağ adı ve şifre.
+3. Dedev penceresinin alt satırında `Radmin VPN: 26.x.x.x` görünür.
+4. Klasörü paylaş, kodu (ya da *Kodu kopyala* ile daveti) gönder; arkadaşların *Koda katıl*
+   alanına yapıştırır. Windows güvenlik duvarı sorarsa izin verin.
 
 ## Konsol modu
 
@@ -203,7 +228,8 @@ Ayarlar, günlük dosyası ve köprü bilgisi `%APPDATA%\Dedev\` klasöründedir
   paylaşılmaz; sembolik bağlantıların içine girilmez.
 - Sunucu olmadığı için gerçek NAT delme (iki tarafın da arkasında NAT olduğu UDP hole
   punching) yapılamaz: buluşturacak üçüncü bir taraf yok. Uzaktan katılım için paylaşanın
-  portu açılabilmeli (UPnP/NAT-PMP ya da elle) ya da sanal ağ kullanılmalı. Yalnızca IPv4.
+  portu açılabilmeli (UPnP/NAT-PMP ya da elle), iki tarafta da IPv6 olmalı ya da sanal ağ
+  kullanılmalı.
 - Dedev 2 ile 1.x sürümleri birbirine bağlanamaz (protokol sürümü 2).
 
 ## Geliştirme

@@ -6,6 +6,8 @@ What can be done from the sharer's side alone (only when the user turns on
   * ask the home router to forward the session's TCP port: UPnP-IGD first,
     then NAT-PMP (RFC 6886); the mapping is renewed while sharing and removed
     afterwards,
+  * IPv6 has no NAT (so no CGNAT either): ask the router's firewall to let
+    connections to the port through (UPnP IGD v2 pinholes),
   * learn the public address with STUN (RFC 5389), to put it in the invite and
     to notice a carrier-grade NAT, where forwarding at home cannot help.
 Plain blocking sockets in threads, like discovery.py.
@@ -151,8 +153,9 @@ def local_ip_towards(ip: str) -> str:
 class Igd:
     """A router's WANIPConnection (or WANPPPConnection) service."""
 
-    def __init__(self, control_url: str, service: str, host: str):
+    def __init__(self, control_url: str, service: str, host: str, firewall: "Igd | None" = None):
         self.control_url, self.service, self.host = control_url, service, host
+        self.firewall = firewall  # its WANIPv6FirewallControl service (IGD v2), if it has one
 
     def _call(self, action: str, args: dict, timeout: float = 3.0) -> dict:
         body = "".join(f"<{k}>{v}</{k}>" for k, v in args.items())
@@ -193,6 +196,18 @@ class Igd:
         self._call("DeletePortMapping", {"NewRemoteHost": "", "NewExternalPort": external,
                                          "NewProtocol": "TCP"})
 
+    # WANIPv6FirewallControl: IPv6 has no NAT, but the router's firewall drops unasked traffic.
+    def add_pinhole(self, client: str, port: int, lease: int, remote: str = "") -> str:
+        return self._call("AddPinhole", {
+            "RemoteHost": remote, "RemotePort": 0, "InternalClient": client,
+            "InternalPort": port, "Protocol": 6, "LeaseTime": lease}).get("UniqueID", "")
+
+    def update_pinhole(self, uid: str, lease: int) -> None:
+        self._call("UpdatePinhole", {"UniqueID": uid, "NewLeaseTime": lease})
+
+    def delete_pinhole(self, uid: str) -> None:
+        self._call("DeletePinhole", {"UniqueID": uid})
+
 
 def _opener():
     # Talk to the router directly: never through a configured HTTP proxy.
@@ -202,6 +217,13 @@ def _opener():
 def discover_igd(ssdp=SSDP_ADDRESS, timeout: float = 2.0) -> Igd | None:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+        gateway = default_gateway() if ipaddress.ip_address(ssdp[0]).is_multicast else None
+        if gateway:  # Windows may otherwise send it out of a virtual adapter (Wi-Fi Direct...)
+            try:
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF,
+                                socket.inet_aton(local_ip_towards(gateway)))
+            except OSError:
+                pass
         sock.settimeout(timeout)
         for target in _SSDP_TARGETS:
             sock.sendto((f"M-SEARCH * HTTP/1.1\r\nHOST: {ssdp[0]}:{ssdp[1]}\r\n"
@@ -237,16 +259,22 @@ def _read_description(location: str, sender: str) -> Igd | None:
     for element in root.iter():
         if element.tag.endswith("URLBase") and element.text:
             base = element.text.strip()
+    found: dict[str, Igd] = {}
     for service in root.iter():
         if not service.tag.endswith("service"):
             continue
         fields = {child.tag.rsplit("}", 1)[-1]: (child.text or "").strip() for child in service}
         kind = fields.get("serviceType", "")
-        if ("WANIPConnection" in kind or "WANPPPConnection" in kind) and fields.get("controlURL"):
-            control = urllib.parse.urljoin(base, fields["controlURL"])
-            if urllib.parse.urlsplit(control).hostname == sender:
-                return Igd(control, kind, sender)
-    return None
+        control = urllib.parse.urljoin(base, fields.get("controlURL", ""))
+        if not fields.get("controlURL") or urllib.parse.urlsplit(control).hostname != sender:
+            continue
+        for name in ("WANIPConnection", "WANPPPConnection", "WANIPv6FirewallControl"):
+            if name in kind and name not in found:
+                found[name] = Igd(control, kind, sender)
+    igd = found.get("WANIPConnection") or found.get("WANPPPConnection")
+    if igd is not None:
+        igd.firewall = found.get("WANIPv6FirewallControl")
+    return igd
 
 
 # ------------------------------------------------------------------- NAT-PMP
@@ -283,24 +311,32 @@ def natpmp_map(gateway: str, internal: int, external: int, lifetime: int,
 # --------------------------------------------------------------------- mapper
 
 class PortMapper:
-    """Keeps the sharer's TCP port reachable from the internet while it shares."""
+    """Keeps the sharer's TCP port reachable from the internet while it shares.
 
-    def __init__(self, port: int, *, stun_servers=STUN_SERVERS, ssdp=SSDP_ADDRESS,
+    IPv4: a port mapping on the router (UPnP, else NAT-PMP). IPv6 (``ipv6`` lists
+    this computer's public addresses): a pinhole in the router's firewall when it
+    supports that (UPnP IGD v2); otherwise it depends on the router's settings.
+    """
+
+    def __init__(self, port: int, *, ipv6=(), stun_servers=STUN_SERVERS, ssdp=SSDP_ADDRESS,
                  gateway: str | None = None, natpmp_port: int = NATPMP_PORT,
                  lease: int = LEASE, timeout: float = 2.0):
-        self.port = port
+        self.port, self.ipv6 = port, list(ipv6)
         self.stun_servers, self.ssdp, self.gateway = stun_servers, ssdp, gateway
         self.natpmp_port, self.lease, self.timeout = natpmp_port, lease, timeout
-        self.status = {"state": "working", "address": "", "method": "", "detail": ""}
+        self.status = {"state": "working", "address": "", "method": "", "detail": "",
+                       "ipv6": [], "ipv6_state": ""}
+        self._found: Igd | None = None
         self._igd: Igd | None = None
         self._external_port = 0
         self._lease_used = 0
         self._natpmp_gateway = ""
+        self._pinholes: list[tuple[Igd, str]] = []
         self._renewer: asyncio.Task | None = None
 
     @property
     def address(self) -> tuple[str, int] | None:
-        """Where others on the internet can reach us, if anywhere."""
+        """Where others on the internet can reach us over IPv4, if anywhere."""
         if self.status["state"] in ("open", "direct") and self.status["address"]:
             host, _, port = self.status["address"].rpartition(":")
             return host, int(port)
@@ -308,7 +344,9 @@ class PortMapper:
 
     async def open(self) -> dict:
         self.status = await asyncio.to_thread(self._open)
-        if self._igd is not None or self._natpmp_gateway:
+        if self.status["state"] != "open":  # a mapping that does not help (CGNAT): undo it
+            await asyncio.to_thread(self._remove_ipv4)
+        if self._igd is not None or self._natpmp_gateway or self._pinholes:
             self._renewer = asyncio.get_running_loop().create_task(self._renew())
         return self.status
 
@@ -316,11 +354,20 @@ class PortMapper:
         if self._renewer is not None:
             self._renewer.cancel()
             self._renewer = None
-        if self._igd is not None or self._natpmp_gateway:
-            await asyncio.to_thread(self._remove)
-        self.status = dict(self.status, state="off")
+        await asyncio.to_thread(self._remove_ipv4)
+        await asyncio.to_thread(self._remove_ipv6)
+        self.status = dict(self.status, state="off", ipv6_state="")
 
     def _open(self) -> dict:
+        try:
+            self._found = discover_igd(self.ssdp, self.timeout)
+        except (OSError, ValueError) as exc:
+            log.info("UPnP: %s", exc)
+        status = self._open_ipv4()
+        status.update(self._open_ipv6())
+        return status
+
+    def _open_ipv4(self) -> dict:
         public = None
         if self.stun_servers:
             public = public_address(self.stun_servers)
@@ -336,8 +383,8 @@ class PortMapper:
             if ip and not is_public(ip) and public and public != ip:
                 return {"state": "cgnat", "address": "", "method": method,
                         "detail": f"Yönlendiricinin dış adresi ({ip}) bile özel bir adres; internet "
-                                  "sağlayıcın ikinci bir NAT kullanıyor (CGNAT). Port açmak işe "
-                                  "yaramaz: Tailscale, ZeroTier gibi bir sanal ağ kullan."}
+                                  "sağlayıcın ikinci bir NAT kullanıyor (CGNAT), IPv4 ile port açmak "
+                                  "işe yaramaz."}
             ip = ip if ip and is_public(ip) else public
             if ip:
                 return {"state": "open", "address": f"{ip}:{port}", "method": method,
@@ -350,11 +397,27 @@ class PortMapper:
                     "detail": "Bu bilgisayar doğrudan internete bağlı."}
         return {"state": "failed", "address": "", "method": "",
                 "detail": "Yönlendirici otomatik port açmaya izin vermedi (UPnP/NAT-PMP kapalı "
-                          "olabilir). Yönlendiricide port yönlendirmesi yap ya da sanal ağ kullan."
-                          + (f" Genel adresin: {public}." if public else "")}
+                          "olabilir)." + (f" Genel adresin: {public}." if public else "")}
+
+    def _open_ipv6(self) -> dict:
+        if not self.ipv6:
+            return {"ipv6": [], "ipv6_state": ""}
+        firewall = self._found.firewall if self._found is not None else None
+        opened = []
+        for ip in self.ipv6 if firewall is not None else []:
+            for remote in ("", "::"):  # "any remote host", as different routers spell it
+                try:
+                    uid = firewall.add_pinhole(ip, self.port, self.lease, remote)
+                except NatError as exc:
+                    log.info("IPv6 güvenlik duvarı (%s): %s", ip, exc)
+                    continue
+                self._pinholes.append((firewall, uid))
+                opened.append(ip)
+                break
+        return {"ipv6": list(self.ipv6), "ipv6_state": "open" if opened else "unknown"}
 
     def _map_upnp(self) -> tuple[str | None, int]:
-        igd = discover_igd(self.ssdp, self.timeout)
+        igd = self._found
         if igd is None:
             raise NatError("UPnP yönlendirici bulunamadı")
         client = local_ip_towards(igd.host)
@@ -388,7 +451,7 @@ class PortMapper:
             ip = None
         return ip, external
 
-    def _remove(self) -> None:
+    def _remove_ipv4(self) -> None:
         try:
             if self._igd is not None:
                 self._igd.delete(self._external_port)
@@ -397,6 +460,14 @@ class PortMapper:
         except (NatError, OSError) as exc:
             log.info("Port eşlemesi kaldırılamadı: %s", exc)
         self._igd, self._natpmp_gateway = None, ""
+
+    def _remove_ipv6(self) -> None:
+        for firewall, uid in self._pinholes:
+            try:
+                firewall.delete_pinhole(uid)
+            except (NatError, OSError) as exc:
+                log.info("IPv6 güvenlik duvarı kuralı kaldırılamadı: %s", exc)
+        self._pinholes = []
 
     async def _renew(self) -> None:
         while True:
@@ -409,5 +480,7 @@ class PortMapper:
                 elif self._natpmp_gateway:
                     await asyncio.to_thread(natpmp_map, self._natpmp_gateway, self.port,
                                             self._external_port, self.lease, self.natpmp_port)
+                for firewall, uid in self._pinholes:
+                    await asyncio.to_thread(firewall.update_pinhole, uid, self.lease)
             except (NatError, OSError) as exc:
                 log.warning("Port eşlemesi yenilenemedi: %s", exc)

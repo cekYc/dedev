@@ -65,8 +65,9 @@ def stun_reply(ip, port, xor=True, tid=None):
 class FakeRouter:
     """An UPnP internet gateway: SSDP answers + description + SOAP control."""
 
-    def __init__(self, external_ip=ROUTER_IP, refuse_lease=False, taken=(), location_host=None):
-        self.calls, self.mappings = [], {}
+    def __init__(self, external_ip=ROUTER_IP, refuse_lease=False, taken=(), location_host=None,
+                 firewall=False, wildcard="::"):
+        self.calls, self.mappings, self.pinholes = [], {}, {}
         router = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -77,8 +78,11 @@ class FakeRouter:
                 body = (b'<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device>'
                         b"<deviceList><device><serviceList><service>"
                         b"<serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>"
-                        b"<controlURL>/ctl/IPConn</controlURL></service></serviceList></device>"
-                        b"</deviceList></device></root>")
+                        b"<controlURL>/ctl/IPConn</controlURL></service>"
+                        + (b"<service><serviceType>urn:schemas-upnp-org:service:"
+                           b"WANIPv6FirewallControl:1</serviceType>"
+                           b"<controlURL>/ctl/IP6FW</controlURL></service>" if firewall else b"")
+                        + b"</serviceList></device></deviceList></device></root>")
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -87,7 +91,7 @@ class FakeRouter:
             def do_POST(self):
                 data = self.rfile.read(int(self.headers["Content-Length"])).decode()
                 action = self.headers["SOAPAction"].strip('"').split("#")[1]
-                fields = dict(re.findall(r"<(New\w+)>([^<]*)</\1>", data))
+                fields = dict(re.findall(r"<(\w+)>([^<]*)</\1>", data))
                 router.calls.append((action, fields))
                 error = None
                 if action == "AddPortMapping":
@@ -100,13 +104,22 @@ class FakeRouter:
                         router.mappings[port] = fields
                 elif action == "DeletePortMapping":
                     router.mappings.pop(int(fields["NewExternalPort"]), None)
+                elif action == "AddPinhole":  # this router only takes "::" as "any host"
+                    if fields.get("RemoteHost", "") != wildcard:
+                        error = 402
+                    else:
+                        uid = str(len(router.pinholes) + 7)
+                        router.pinholes[uid] = fields
+                elif action == "DeletePinhole":
+                    router.pinholes.pop(fields["UniqueID"], None)
                 if error:
                     body = (f"<s:Envelope {SOAP}><s:Body><s:Fault><detail><UPnPError><errorCode>{error}"
                             "</errorCode></UPnPError></detail></s:Fault></s:Body></s:Envelope>")
                     self.send_response(500)
                 else:
+                    extra = f"<UniqueID>{uid}</UniqueID>" if action == "AddPinhole" else ""
                     body = (f"<s:Envelope {SOAP}><s:Body><u:{action}Response {SERVICE}>"
-                            f"<NewExternalIPAddress>{external_ip}</NewExternalIPAddress>"
+                            f"<NewExternalIPAddress>{external_ip}</NewExternalIPAddress>{extra}"
                             f"</u:{action}Response></s:Body></s:Envelope>")
                     self.send_response(200)
                 payload = body.encode()
@@ -239,8 +252,10 @@ def test_carrier_grade_nat_is_detected(servers, monkeypatch):
     stun = servers(UdpServer(stun_reply(PUBLIC_IP, 1)))
     mapper = nat.PortMapper(47800, stun_servers=(f"127.0.0.1:{stun.port}",),
                             ssdp=("127.0.0.1", router.ssdp.port), timeout=1)
-    status, address = run(open_and_close(mapper))
-    assert status["state"] == "cgnat" and address is None and "CGNAT" in status["detail"]
+    status = run(mapper.open())
+    assert status["state"] == "cgnat" and mapper.address is None and "CGNAT" in status["detail"]
+    assert router.mappings == {}  # useless behind CGNAT: removed at once, not kept open
+    run(mapper.close())
 
 
 def test_nothing_works(servers):
@@ -306,3 +321,151 @@ def test_engine_opens_and_closes_the_port_while_sharing(tmp_path, peers, servers
     wait_until(lambda: router.mappings, message="yeniden açılmadı")
     eray.call(eray.engine.leave(shared["id"]))
     assert router.mappings == {}
+
+
+def test_invite_addresses_put_virtual_networks_right_after_the_local_one(monkeypatch):
+    from dedev import discovery
+    monkeypatch.setattr(discovery, "local_ipv4_addresses", lambda: [
+        "192.168.1.5", "172.20.0.1", "100.101.1.2", "26.1.2.3", "10.0.0.7", "10.0.0.8"])
+    assert discovery.invite_addresses() == [
+        "192.168.1.5", "100.101.1.2", "26.1.2.3", "172.20.0.1", "10.0.0.7"]
+    assert discovery.vpn_name("100.101.1.2") == "Tailscale"
+    assert discovery.vpn_name("26.1.2.3") == "Radmin VPN" and discovery.vpn_name("10.0.0.7") == ""
+
+
+def test_local_addresses_skip_loopback_link_local_and_duplicates(monkeypatch):
+    from dedev import discovery
+    routes = {"10.255.255.255": "192.168.1.5", "100.100.100.100": "100.90.1.1"}
+    monkeypatch.setattr(discovery, "_route_source", lambda target: routes.get(target, "192.168.1.5"))
+    monkeypatch.setattr(discovery.socket, "getaddrinfo", lambda *a, **k: [
+        (0, 0, 0, "", (ip, 0)) for ip in ("127.0.0.1", "169.254.3.4", "192.168.1.5", "172.30.0.2")])
+    monkeypatch.setattr(discovery, "_interface_addresses", lambda: ["100.90.1.1"])
+    assert discovery.local_ipv4_addresses() == ["192.168.1.5", "100.90.1.1", "172.30.0.2"]
+
+
+def test_friend_on_a_virtual_network_joins_quickly(tmp_path, peers, monkeypatch):
+    """The invite lists addresses the friend cannot reach (home network) before the one
+    that works (here: localhost, standing in for a Tailscale address)."""
+    from dedev import discovery
+    monkeypatch.setattr(discovery, "invite_addresses",
+                        lambda: ["198.51.100.1", "198.51.100.2", "127.0.0.1"])
+    eray, melih, ayse = peers("eray"), peers("melih"), peers("ayşe")
+    folder = tmp_path / "proje"
+    folder.mkdir()
+    (folder / "a.py").write_bytes(b"x = 1\n")
+    shared = eray.share(folder)
+    invite = eray.engine.invite(eray.engine.clients[shared["id"]].code)
+    port = eray.engine.port
+    assert invite.endswith(f"@198.51.100.1:{port},198.51.100.2:{port},127.0.0.1:{port}")
+    for friend, target in ((melih, tmp_path / "m"), (ayse, tmp_path / "a")):
+        started = time.monotonic()
+        info = friend.call(friend.engine.join(invite))
+        friend.call(friend.engine.start_join(info["id"], str(target)))
+        assert time.monotonic() - started < 4
+    (tmp_path / "m" / "a.py").write_bytes(b"x = 'melih'\n")
+    wait_until(lambda: (tmp_path / "a" / "a.py").read_bytes() == b"x = 'melih'\n")
+    wait_until(lambda: (folder / "a.py").read_bytes() == b"x = 'melih'\n")
+
+
+def test_ipv6_addresses_in_invites():
+    assert codes.parse_address("[2a00:1d34::17b6]:47801") == ("2a00:1d34::17b6", 47801)
+    assert codes.parse_address("[2a00:1d34::17b6]") == ("2a00:1d34::17b6", codes.DEFAULT_PORT)
+    assert codes.parse_address("2a00:1d34::17b6") == ("2a00:1d34::17b6", codes.DEFAULT_PORT)
+    assert codes.format_address("2a00::1", 47800) == "[2a00::1]:47800"
+    assert codes.format_address("10.0.0.1", 47800) == "10.0.0.1:47800"
+    assert codes.parse_invite("K7QM-2XPA@192.168.1.5:47800,[2a00::1]:47800") == (
+        "K7QM2XPA", [("192.168.1.5", 47800), ("2a00::1", 47800)])
+    with pytest.raises(codes.InvalidCode):
+        codes.parse_address("[2a00::1]:abc")
+
+
+def test_only_public_ipv6_addresses_are_used(monkeypatch):
+    from dedev import discovery
+    monkeypatch.setattr(discovery.socket, "getaddrinfo", lambda *a, **k: [
+        (0, 0, 0, "", (ip, 0, 0, 0)) for ip in ("fe80::1%3", "fd12::5", "::1", "2001:db8::1",
+                                              "2a00:1d34:4657:b00::17b6")])
+    found = discovery.global_ipv6_addresses(limit=5)
+    assert "2a00:1d34:4657:b00::17b6" in found
+    assert not {"fe80::1", "fd12::5", "::1", "2001:db8::1"} & set(found)  # 2001:db8 is documentation
+
+
+def test_wrong_codes_from_ipv6_are_counted_per_64_prefix():
+    from dedev.engine import Engine
+    assert Engine._source("2a00:1d34:4657:b00:1:2:3:4") == Engine._source("2a00:1d34:4657:b00:9::1")
+    assert Engine._source("2a00:1d34:4657:b00::1") != Engine._source("2a00:1d34:4657:b01::1")
+    assert Engine._source("::ffff:192.168.1.5") == "192.168.1.5"
+    assert Engine._source("10.0.0.1") == "10.0.0.1"
+
+
+def test_radmin_and_hamachi_get_their_own_broadcast(monkeypatch):
+    from dedev import discovery
+    monkeypatch.setattr(discovery, "local_ipv4_addresses",
+                        lambda: ["192.168.1.5", "26.12.34.56", "25.1.2.3", "100.90.1.2"])
+    targets = discovery._broadcast_targets()
+    assert {"192.168.1.255", "26.255.255.255", "25.255.255.255"} <= set(targets)
+
+
+def test_ipv6_firewall_pinhole(servers, monkeypatch):
+    monkeypatch.setattr(nat, "is_public", lambda ip: ip == PUBLIC_IP)
+    router = servers(FakeRouter(external_ip="100.64.0.9", firewall=True))
+    stun = servers(UdpServer(stun_reply(PUBLIC_IP, 1)))
+    mapper = nat.PortMapper(47800, ipv6=["2a00:1d34::17b6"], stun_servers=(f"127.0.0.1:{stun.port}",),
+                            ssdp=("127.0.0.1", router.ssdp.port), timeout=1)
+    status = run(mapper.open())
+    assert status["state"] == "cgnat"  # IPv4 is stuck behind CGNAT...
+    assert status["ipv6_state"] == "open"  # ...but IPv6 gets through
+    (uid, pinhole), = router.pinholes.items()
+    assert pinhole["InternalClient"] == "2a00:1d34::17b6" and pinhole["InternalPort"] == "47800"
+    assert pinhole["Protocol"] == "6" and pinhole["RemoteHost"] == "::"
+    assert router.mappings == {}
+    run(mapper.close())
+    assert router.pinholes == {}
+
+
+def test_without_firewall_control_ipv6_is_unknown(servers, monkeypatch):
+    monkeypatch.setattr(nat, "is_public", lambda ip: ip == ROUTER_IP)
+    router = servers(FakeRouter())
+    mapper = nat.PortMapper(47800, ipv6=["2a00::1"], stun_servers=(),
+                            ssdp=("127.0.0.1", router.ssdp.port), timeout=1)
+    status = run(mapper.open())
+    assert status["state"] == "open" and status["ipv6_state"] == "unknown"
+    run(mapper.close())
+
+
+def ipv6_loopback_works():
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as s:
+            s.bind(("::1", 0))
+        return True
+    except OSError:
+        return False
+
+
+@pytest.mark.skipif(not ipv6_loopback_works(), reason="no IPv6 here")
+def test_friend_joins_over_ipv6_only(tmp_path, peers, servers, monkeypatch):
+    """Behind CGNAT, IPv6 is the way in: the sharer listens there too and puts it in the invite."""
+    from dedev import discovery
+    monkeypatch.setattr(nat, "is_public", lambda ip: ip == PUBLIC_IP)
+    monkeypatch.setattr(discovery, "global_ipv6_addresses", lambda limit=2: ["::1"])
+    router = servers(FakeRouter(external_ip="100.64.0.9", firewall=True))
+    options = {"stun_servers": (), "ssdp": ("127.0.0.1", router.ssdp.port), "timeout": 1}
+    eray, melih = peers("eray", internet=True, nat_options=options), peers("melih")
+    folder = tmp_path / "proje"
+    folder.mkdir()
+    (folder / "a.py").write_bytes(b"x = 1\n")
+    shared = eray.share(folder)
+    wait_until(lambda: eray.engine.network.get("ipv6_state") == "open", message="IPv6 açılmadı")
+    port = eray.engine.port
+    code = eray.engine.clients[shared["id"]].code
+    assert f"[::1]:{port}" in eray.engine.invite(code)
+    assert any("İnternetten katılım açık (IPv6)" in t for t in eray.logs())
+
+    info = melih.call(melih.engine.join(f"{codes.pretty(code)}@[::1]:{port}"))  # IPv6 only
+    melih.call(melih.engine.start_join(info["id"], str(tmp_path / "kopya")))
+    (tmp_path / "kopya" / "a.py").write_bytes(b"x = 'melih'\n")
+    wait_until(lambda: (folder / "a.py").read_bytes() == b"x = 'melih'\n")
+
+    eray.call(eray.engine.set_internet(False))  # off: IPv6 listener and pinhole are gone
+    assert router.pinholes == {} and eray.engine.ipv6 == []
+    with pytest.raises(OSError):
+        socket.create_connection(("::1", port), timeout=1).close()

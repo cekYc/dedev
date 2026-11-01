@@ -34,13 +34,26 @@ def normalize(text: str) -> str:
 
 
 def parse_address(text: str) -> tuple[str, int]:
+    """'192.168.1.5:47800', 'pc.local', '[2a00::1]:47800', '2a00::1' -> (host, port)."""
     text = text.strip()
-    host, sep, port = text.rpartition(":")
-    if sep and port.isdigit() and host:
-        return host.strip("[]"), int(port)
     if not text:
         raise InvalidCode("Adres boş")
+    if text.startswith("["):  # IPv6 with a port: [address]:port
+        host, _, rest = text[1:].partition("]")
+        port = rest[1:] if rest.startswith(":") else ""
+        if not host or (rest and not port.isdigit()):
+            raise InvalidCode(f"Geçersiz adres: {text}")
+        return host, int(port) if port else DEFAULT_PORT
+    if text.count(":") > 1:  # bare IPv6 address, no port
+        return text, DEFAULT_PORT
+    host, sep, port = text.rpartition(":")
+    if sep and port.isdigit() and host:
+        return host, int(port)
     return text, DEFAULT_PORT
+
+
+def format_address(host: str, port: int) -> str:
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
 
 
 def parse_invite(text: str) -> tuple[str, list[tuple[str, int]] | None]:

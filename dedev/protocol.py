@@ -251,5 +251,5 @@ async def connect(addresses, sid: str, key: bytes):
         for exc in errors:
             if isinstance(exc, cls):
                 raise exc
-    where = ", ".join(f"{h}:{p}" for h, p in addresses)
+    where = ", ".join(f"[{h}]:{p}" if ":" in h else f"{h}:{p}" for h, p in addresses)
     raise ConnectionError(f"Paylaşan bilgisayara bağlanılamadı ({where}).") from (errors[-1] if errors else None)

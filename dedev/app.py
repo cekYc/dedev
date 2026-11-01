@@ -189,7 +189,8 @@ class App:
         self.join_button.grid(row=2, column=0, sticky="ew", pady=(8, 0), ipady=3)
         ttk.Label(join, foreground=MUTED, wraplength=330, justify="left",
                   text="Ardından paylaşılan dosyanın ya da klasörün bilgisayarında nereye "
-                       "aktarılacağını seçersin. Farklı ağdaysanız: KOD@ip:port"
+                       "aktarılacağını seçersin. Aynı ağda (Radmin VPN dahil) genelde kod yeter; "
+                       "bulunamazsa paylaşanın gönderdiği daveti (KOD@adres) yapıştır."
                   ).grid(row=3, column=0, sticky="w", pady=(6, 0))
         join.columnconfigure(0, weight=1)
         self._show_code(None)
@@ -654,6 +655,9 @@ class App:
         footer = f"Sürüm {__version__}"
         if addresses:
             footer += f"  ·  Bu bilgisayarın ağ adresi: {addresses[0]}"
+        for ip in addresses[1:]:
+            if discovery.vpn_name(ip):
+                footer += f"  ·  {discovery.vpn_name(ip)}: {ip}"
         bridge = self.engine.bridge
         footer += (f"  ·  VS Code köprüsü: açık (port {bridge.port})" if bridge is not None
                    else "  ·  VS Code köprüsü: kapalı")
@@ -665,6 +669,9 @@ class App:
             "failed": "  ·  İnternet: port açılamadı",
             "cgnat": "  ·  İnternet: operatör NAT'ı (CGNAT)",
         }.get(network["state"], "")
+        if network.get("ipv6"):
+            footer += ("  ·  IPv6: açık (modem izin verdi)" if network.get("ipv6_state") == "open"
+                       else "  ·  IPv6: davette (modem izin veriyorsa çalışır)")
         self.footer.configure(text=footer)
 
     def _show_policy_help(self) -> None:

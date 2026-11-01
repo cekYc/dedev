@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import ipaddress
 import logging
 import os
 import threading
@@ -61,7 +62,10 @@ class Engine:
         self.bridge: Bridge | None = None
         self.mapper: nat.PortMapper | None = None
         self._map_task: asyncio.Task | None = None
-        self.network = {"state": "off", "address": "", "method": "", "detail": ""}
+        self.network = {"state": "off", "address": "", "method": "", "detail": "", "ipv6": [],
+                        "ipv6_state": ""}
+        self.ipv6: list[str] = []  # public IPv6 addresses we listen on (internet sharing only)
+        self._server6: asyncio.AbstractServer | None = None
         self.port: int | None = None
         self._server: asyncio.AbstractServer | None = None
         self._responder: discovery.Responder | None = None
@@ -148,14 +152,16 @@ class Engine:
 
     def invite(self, code: str) -> str:
         """Invite with explicit addresses, for peers outside the local network:
-        KOD@local:port, plus the public address when the port is open to the internet."""
+        KOD@local:port, then virtual network addresses (Tailscale...), plus, with internet
+        sharing on, the public IPv6 and IPv4 addresses. Joiners try them all at once."""
         now = time.monotonic()
         if now - self._addresses_checked > 30:
-            self._addresses = discovery.local_ipv4_addresses()
+            self._addresses = discovery.invite_addresses()
             self._addresses_checked = now
         if not self.port:
             return codes.pretty(code)
-        targets = [f"{self._addresses[0]}:{self.port}"] if self._addresses else []
+        targets = [f"{ip}:{self.port}" for ip in self._addresses]
+        targets += [codes.format_address(ip, self.port) for ip in self.ipv6]
         public = self.mapper.address if self.mapper is not None else None
         if public is not None:
             targets.append(f"{public[0]}:{public[1]}")
@@ -379,7 +385,7 @@ class Engine:
             self.log(f"Ağda keşif başlatılamadı ({exc}); katılımcılar daveti "
                      "KOD@ip:port biçiminde girebilir.", "warn")
         if self.config.internet:
-            self._open_to_internet()
+            await self._open_to_internet()
 
     async def _stop_listening(self) -> None:
         await self._close_to_internet()
@@ -397,12 +403,19 @@ class Engine:
         """Turn internet sharing on or off (takes effect at once while sharing)."""
         self.config.internet = enabled
         if enabled and self._server is not None and self.mapper is None:
-            self._open_to_internet()
+            await self._open_to_internet()
         elif not enabled:
             await self._close_to_internet()
 
-    def _open_to_internet(self) -> None:
-        self.mapper = nat.PortMapper(self.port, **self.nat_options)
+    async def _open_to_internet(self) -> None:
+        # IPv6 has no NAT, so no CGNAT either: listen there too (only while this is on).
+        if self._server6 is None:
+            try:
+                self._server6 = await asyncio.start_server(self._handle_connection, "::", self.port)
+            except OSError as exc:  # no IPv6 on this computer, or the port is taken there
+                log.info("IPv6 dinlenemiyor: %s", exc)
+        self.ipv6 = discovery.global_ipv6_addresses() if self._server6 is not None else []
+        self.mapper = nat.PortMapper(self.port, ipv6=self.ipv6, **self.nat_options)
         self._set_network(dict(self.mapper.status))
         self._map_task = spawn(self._map_port(self.mapper))
 
@@ -413,16 +426,28 @@ class Engine:
             return
         self._set_network(status)
         if status["state"] in ("open", "direct"):
-            self.log(f"İnternetten katılım açık: {status['address']} ({status['detail']})")
+            self.log(f"İnternetten katılım açık (IPv4): {status['address']} ({status['detail']})")
+        elif not status["ipv6"]:
+            self.log(f"İnternetten katılım hazırlanamadı: {status['detail']}", "warn")
+        if status["ipv6_state"] == "open":
+            self.log(f"İnternetten katılım açık (IPv6): {', '.join(status['ipv6'])}; modemin "
+                     "güvenlik duvarında bu port için izin verildi.")
+        elif status["ipv6"]:
+            self.log(f"IPv6 adresin davete eklendi ({', '.join(status['ipv6'])}). Modem dışarıdan "
+                     "gelen IPv6 bağlantılarına izin veriyorsa uzaktaki arkadaşların doğrudan "
+                     "bağlanır; aynı ağda değilseniz bir arkadaşınla deneyin.")
+        if status["state"] in ("open", "direct") or status["ipv6"]:
             for client in self.clients.values():
                 if client.role == "host" and client.state != "ended":
                     self.log(f"{client.file_name} için davet: {self.invite(client.code)}")
                     client._publish(now=True)
-        else:
-            self.log(f"İnternetten katılım hazırlanamadı: {status['detail']}", "warn")
 
     async def _close_to_internet(self) -> None:
         mapper, self.mapper = self.mapper, None
+        server6, self._server6 = self._server6, None
+        self.ipv6 = []
+        if server6 is not None:
+            server6.close()
         if mapper is None:
             return
         task = self._map_task
@@ -431,7 +456,8 @@ class Engine:
             await asyncio.wait({task}, timeout=10)
         else:
             await mapper.close()
-        self._set_network({"state": "off", "address": "", "method": "", "detail": ""})
+        self._set_network({"state": "off", "address": "", "method": "", "detail": "",
+                           "ipv6": [], "ipv6_state": ""})
 
     def _set_network(self, status: dict) -> None:
         self.network = status
@@ -441,10 +467,24 @@ class Engine:
         host = self.hosted.get(sid) if isinstance(sid, str) else None
         return (host.key, host) if host is not None and not host.closed else None
 
+    @staticmethod
+    def _source(ip: str) -> str:
+        """Who to block after wrong codes: an IPv6 host owns a whole /64."""
+        try:
+            address = ipaddress.ip_address(ip.split("%", 1)[0])
+        except ValueError:
+            return ip
+        if address.version == 6:
+            if address.ipv4_mapped:
+                return str(address.ipv4_mapped)
+            return str(ipaddress.ip_network(f"{address}/64", strict=False))
+        return str(address)
+
     def _blocked(self, ip: str) -> bool:
         now = time.monotonic()
-        recent = [t for t in self._auth_failures.get(ip, []) if now - t < 60]
-        self._auth_failures[ip] = recent
+        key = self._source(ip)
+        recent = [t for t in self._auth_failures.get(key, []) if now - t < 60]
+        self._auth_failures[key] = recent
         return len(recent) >= MAX_AUTH_FAILURES
 
     async def _handle_connection(self, reader, writer) -> None:
@@ -460,7 +500,7 @@ class Engine:
                 raise protocol.ProtocolError("beklenmeyen mesaj")
             await host.serve(channel, hello)
         except protocol.AuthError:
-            self._auth_failures.setdefault(ip, []).append(time.monotonic())
+            self._auth_failures.setdefault(self._source(ip), []).append(time.monotonic())
             self.log(f"{ip} adresinden hatalı kodla bağlanma denemesi.", "warn")
         except (protocol.ProtocolError, asyncio.TimeoutError, asyncio.IncompleteReadError,
                 ConnectionError, OSError):
