@@ -8,7 +8,7 @@ Bir kişi projeyi **paylaşır** (oturumu o yönetir), diğerleri **katılır**.
 ## 1. Bir kerelik kurulum (herkes)
 
 1. **Radmin VPN:** <https://www.radmin-vpn.com> adresinden indir ve kur. Hesap açmak gerekmez.
-2. **Dedev:** <https://github.com/cekYc/dedev/releases/latest> sayfasından `Dedev.exe`'yi indir.
+2. **Dedev:** <https://github.com/cekYc/dedev-indir/releases/latest> sayfasından `Dedev.exe`'yi indir.
    Kurulum yok; istediğin bir klasöre koyup çift tıkla.
    - Windows "bilgisayarınızı korudu" (SmartScreen) derse: **Ek bilgi → Yine de çalıştır**.
    - Herkes **aynı sürümü** kullanmalı (pencerenin en altında yazar).
