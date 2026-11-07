@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import os
 import queue
+import threading
 import time
 import tkinter as tk
 import tkinter.font as tkfont
@@ -11,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import ImageTk
 
-from . import APP_NAME, __version__, codes, discovery, icons, winutil
+from . import APP_NAME, __version__, codes, discovery, icons, vscode_ext, winutil
 from .config import (POLICIES, POLICY_AUTO, POLICY_DIRECT, POLICY_SIDE, SIDE_SHADOW, SIDE_VISIBLE,
                      Config, app_dir)
 from .engine import Engine
@@ -86,6 +87,8 @@ class App:
         if not self.hidden or self.tray is None:
             self.show()
         self.root.after(100, self._drain)
+        if self.config.vscode_offered != __version__:
+            threading.Thread(target=self._check_vscode, name="dedev-vscode-check", daemon=True).start()
         try:
             self.root.mainloop()
         finally:  # the tray thread would otherwise keep the process alive
@@ -125,6 +128,9 @@ class App:
         ttk.Label(header, text=APP_NAME, font=title_font).pack(side="left")
         ttk.Label(header, text="geliştiriciler için eşler arası canlı dosya ve klasör paylaşımı",
                   foreground=MUTED).pack(side="left", padx=(10, 0), pady=(8, 0))
+        self.vscode_button = ttk.Button(header, text="VS Code eklentisini kur",
+                                        command=self.install_vscode_extension)
+        self.vscode_button.pack(side="right")
 
         settings = ttk.Frame(outer)
         settings.pack(fill="x", pady=(12, 2))
@@ -219,7 +225,7 @@ class App:
         self.apply_button.pack(side="left")
         self.reveal_button = ttk.Button(buttons, text="Klasörde göster", command=self.reveal)
         self.reveal_button.pack(side="left", padx=6)
-        self.copy_button = ttk.Button(buttons, text="Kodu kopyala", command=self.copy_code)
+        self.copy_button = ttk.Button(buttons, text="Daveti kopyala", command=self.copy_code)
         self.copy_button.pack(side="left")
         self.undo_button = ttk.Button(buttons, text="Birleştirmeyi geri al", command=self.rollback)
         self.undo_button.pack(side="left", padx=6)
@@ -318,6 +324,8 @@ class App:
             self.code_entry.focus_set()
         elif action == "policy":
             self.set_policy(args[0])
+        elif action == "vscode":
+            self.install_vscode_extension()
         elif action == "internet":
             self.set_internet(not self.config.internet)
         elif action == "side_mode":
@@ -377,11 +385,14 @@ class App:
             messagebox.showerror("Paylaşılamadı", str(exc) or exc.__class__.__name__, parent=self.root)
             return
         self._show_code(info)
-        self._copy(info["code"])
-        self._append_log(f"{info['file']} paylaşıldı. Kod {info['code']} panoya kopyalandı. "
-                         f"Farklı ağdan katılım için: {info['invite']}", "notify")
+        # The invite carries the code and the addresses (local network, Radmin...): it works
+        # where finding the session by its code alone does not.
+        self._copy(info["invite"] or info["code"])
+        self._append_log(f"{info['file']} paylaşıldı (kod {info['code']}). Arkadaşlarına gönder, "
+                         f"panoya kopyalandı: {info['invite'] or info['code']}", "notify")
         if self.tray is not None and self.config.notifications:
-            self.tray.notify("Paylaşım başladı", f"{info['file']} · kod: {info['code']} (panoya kopyalandı)")
+            self.tray.notify("Paylaşım başladı",
+                             f"{info['file']} · kod: {info['code']} (davet panoya kopyalandı)")
 
     def join(self) -> None:
         text = self.code_var.get().strip()
@@ -500,11 +511,9 @@ class App:
     def copy_code(self) -> None:
         info = self._selected()
         if info is not None:
-            self._copy(info["code"])
-            text = f"Kod panoya kopyalandı: {info['code']}"
-            if info.get("invite") and info["invite"] != info["code"]:
-                text += f" (farklı ağdan: {info['invite']})"
-            self._append_log(text)
+            text = info.get("invite") or info["code"]
+            self._copy(text)
+            self._append_log(f"Davet panoya kopyalandı: {text}")
 
     def leave(self) -> None:
         info = self._selected()
@@ -525,6 +534,50 @@ class App:
         self._show_policy_help()
         if self.tray is not None:
             self.tray.refresh_menu()
+
+    # ------------------------------------------------------------ VS Code
+
+    def _check_vscode(self) -> None:
+        """Runs in a thread: is there a VS Code without (this version of) the extension?"""
+        try:
+            missing = vscode_ext.missing_in()
+        except Exception:
+            log.exception("VS Code kontrol edilemedi")
+            return
+        if missing:
+            self.post("vscode_offer", names=[e.name for e in missing])
+
+    def _on_vscode_offer(self, names: list) -> None:
+        self.config.vscode_offered = __version__  # ask once per Dedev version
+        self.config.save()
+        if messagebox.askyesno(
+                "VS Code eklentisi", f"{', '.join(names)} bulundu ama Dedev eklentisi kurulu değil "
+                "(ya da eski).\n\nEklenti kimin hangi dosyada olduğunu, gelen değişiklikleri ve "
+                "çakışmaları VS Code içinde gösterir. Şimdi kurulsun mu?", parent=self.root):
+            self.install_vscode_extension()
+
+    def install_vscode_extension(self) -> None:
+        self._busy(self.vscode_button, "Kuruluyor…")
+
+        def work():
+            try:
+                done = vscode_ext.install_everywhere()
+            except Exception as exc:  # shown to the user
+                log.exception("VS Code eklentisi kurulamadı")
+                self.post("vscode_installed", names=[], error=str(exc) or exc.__class__.__name__)
+            else:
+                self.post("vscode_installed", names=done, error="")
+        threading.Thread(target=work, name="dedev-vscode-install", daemon=True).start()
+
+    def _on_vscode_installed(self, names: list, error: str) -> None:
+        self._idle(self.vscode_button, "VS Code eklentisini kur")
+        if error:
+            messagebox.showerror("VS Code eklentisi", error, parent=self.root)
+            return
+        self._append_log(f"VS Code eklentisi kuruldu: {', '.join(names)}.", "notify")
+        messagebox.showinfo("VS Code eklentisi", f"Dedev eklentisi kuruldu: {', '.join(names)}."
+                            "\n\nVS Code açıksa kapatıp yeniden aç. Durum çubuğunda 'Dedev' "
+                            "görünecek.", parent=self.root)
 
     def set_internet(self, enabled: bool) -> None:
         self.config.internet = enabled
@@ -644,8 +697,9 @@ class App:
             self.shown_session = info["id"]
             self.code_label.configure(text=info["code"])
             self.code_caption.configure(text=f"Kodun · {info['file']} için etkin")
-            self.share_hint.configure(text="Kod panoya kopyalandı, arkadaşına gönder. Her yeni "
-                                           "paylaşım için yeni kod üretilir.")
+            self.share_hint.configure(text="Davet (kod ve adresler) panoya kopyalandı, "
+                                           "arkadaşlarına gönder. Her yeni paylaşım için yeni kod "
+                                           "üretilir.")
             self._share_folder_text, self._share_text = "Başka bir klasör paylaş…", "Tek dosya paylaş…"
         self.share_folder_button.configure(text=self._share_folder_text)
         self.share_button.configure(text=self._share_text)

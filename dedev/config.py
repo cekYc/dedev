@@ -40,6 +40,7 @@ class Config:
     notifications: bool = True
     editor_bridge: bool = True  # local bridge for the VS Code extension
     internet: bool = False      # while sharing: open the port on the router (UPnP/NAT-PMP) + STUN
+    vscode_offered: str = ""    # Dedev version for which installing the VS Code extension was offered
     path: str = ""
 
     def __post_init__(self):

@@ -19,6 +19,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--profil", default="", help="ayrı ayarlarla ikinci bir kopya çalıştır")
     parser.add_argument("--gizli", action="store_true", help="pencereyi açmadan tepside başlat")
     parser.add_argument("--surum", action="version", version=f"{APP_NAME} {__version__}")
+    parser.add_argument("--eklenti-kur", action="store_true",
+                        help="VS Code eklentisini (Dedev ile gelen sürümü) kur ve çık")
     parser.add_argument("--selftest", nargs="?", const="", default=None, help=argparse.SUPPRESS)
     commands = parser.add_subparsers(dest="komut", metavar="{paylas,katil}")
     share = commands.add_parser("paylas", aliases=["share"],
@@ -66,8 +68,10 @@ def selftest(output: str) -> int:
 
         from PIL import ImageTk
 
-        from . import app, bridge, codes, icons, merge, protocol, tray, workspace
+        from . import app, bridge, codes, icons, merge, protocol, tray, vscode_ext, workspace
         assert app.App and tray.Tray and bridge.Bridge
+        if getattr(sys, "frozen", False):  # Dedev.exe must carry the VS Code extension
+            assert os.path.getsize(vscode_ext.bundled_vsix()) > 1000
         root = tkinter.Tk()
         root.withdraw()
         ImageTk.PhotoImage(icons.make("ok"))
@@ -87,10 +91,32 @@ def selftest(output: str) -> int:
     return status
 
 
+def install_extension() -> int:
+    """`Dedev.exe --eklenti-kur`: install the VS Code extension without opening the app."""
+    from . import vscode_ext
+    try:
+        done = vscode_ext.install_everywhere()
+        text, status = f"Dedev eklentisi kuruldu: {', '.join(done)}. VS Code açıksa yeniden başlat.", 0
+    except OSError as exc:
+        text, status = str(exc), 1
+    if sys.stdout is not None:
+        print(text)
+    else:  # windowed build: no console to print to
+        import tkinter
+        from tkinter import messagebox
+        root = tkinter.Tk()
+        root.withdraw()
+        (messagebox.showinfo if status == 0 else messagebox.showerror)(APP_NAME, text)
+        root.destroy()
+    return status
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.selftest is not None:
         return selftest(args.selftest)
+    if args.eklenti_kur:
+        return install_extension()
     if args.komut:
         args.komut = _ALIASES.get(args.komut, args.komut)
         setup_logging(args.profil, console=True)

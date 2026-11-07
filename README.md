@@ -53,7 +53,9 @@ Herhangi bir derleme veya Python kurulumuna gerek yoktur. En son kararlı sürü
 
 > **İpucu (Windows SmartScreen):** Uygulama açık kaynak ve imzasız olduğu için ilk açılışta SmartScreen uyarısı çıkarsa: *Ek bilgi → Yine de çalıştır* seçeneğine tıklayın.
 > 
-> **VS Code Eklentisi:** .vsix dosyasını indirdikten sonra VS Code içinde *Extensions (Ctrl+Shift+X) → sağ üst ... menüsü → Install from VSIX...* ile kolayca kurabilirsiniz.
+> **VS Code Eklentisi:** `Dedev.exe` eklentiyi içinde taşır: ilk açılışta VS Code bulunursa kurmayı önerir, pencerenin sağ üstündeki **VS Code eklentisini kur** düğmesi (ya da `Dedev.exe --eklenti-kur`) ile istediğin zaman kurulur. İstersen .vsix dosyasını *Extensions (Ctrl+Shift+X) → sağ üst ... menüsü → Install from VSIX...* ile elle de kurabilirsin.
+>
+> **Arkadaşlarla Radmin VPN üzerinden adım adım kullanım: [KULLANIM.md](KULLANIM.md)**
 
 Kendin derlemek için (Python 3.9+ kurulu olmalı):
 
@@ -155,8 +157,8 @@ Ayrıntılar ve ayarlar: [vscode/README.md](vscode/README.md).
 
 - **Aynı yerel ağ:** Sadece kod yeterli. Katılan taraf oturumu UDP yayınıyla
   (port 47777) bulur, ardından TCP ile bağlanır (47800 ve sonrası).
-- **Farklı ağlar:** Paylaşınca (ve *Kodu kopyala*'ya basınca) etkinlik kaydında
-  `KOD@ip:port` biçiminde bir davet görünür, ör. `K7QM-2XPA@192.168.1.20:47800`.
+- **Farklı ağlar:** Paylaşınca (ve *Daveti kopyala*'ya basınca) `KOD@ip:port` biçiminde bir
+  davet panoya kopyalanır ve etkinlik kaydında görünür, ör. `K7QM-2XPA@192.168.1.20:47800`.
   Katılan kişi bunu kod alanına yazar. Uzaktaki arkadaşlarla en kolay yol bir sanal ağdır
   (Tailscale, ZeroTier, Radmin VPN, Hamachi): herkes aynı sanal ağa girer, davet bilgisayarın
   sanal ağ adreslerini de kendiliğinden içerir, ör.
@@ -200,7 +202,7 @@ Herkes Windows kullanıyorsa en kolay yol budur; hesap açmak gerekmez.
    → bir ağ adı (ör. `dedev-eray`) ve şifre yaz.
 2. **Her arkadaşın:** Radmin VPN'i kurar → *Ağ → Mevcut ağa katıl* → aynı ağ adı ve şifre.
 3. Dedev penceresinin alt satırında `Radmin VPN: 26.x.x.x` görünür.
-4. Klasörü paylaş, kodu (ya da *Kodu kopyala* ile daveti) gönder; arkadaşların *Koda katıl*
+4. Klasörü paylaş, panoya kopyalanan daveti gönder; arkadaşların *Koda katıl*
    alanına yapıştırır. Windows güvenlik duvarı sorarsa izin verin.
 
 ## Konsol modu

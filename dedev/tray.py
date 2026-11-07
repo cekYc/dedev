@@ -66,6 +66,7 @@ class Tray:
                  checked=lambda item: config.internet),
             Item("Bildirimleri göster", self._post("notifications"),
                  checked=lambda item: config.notifications),
+            Item("VS Code eklentisini kur", self._post("vscode")),
             Item("Windows ile başlat", self._post("autostart"),
                  checked=lambda item: winutil.autostart_enabled(self.app.profile),
                  visible=winutil.IS_WINDOWS),
