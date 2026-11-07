@@ -31,13 +31,15 @@ def save(root: str, rel: str, content: bytes, reason: str) -> str:
     ext = os.path.splitext(rel)[1]
     # Several copies within the same clock tick (Windows' clock is coarse): number them
     # whatever their reason, so the names still sort in the order they were taken.
+    # After the newest number, never a free one: pruning frees the oldest numbers.
     try:
         taken = os.listdir(folder)
     except FileNotFoundError:  # the file's first copy
         taken = []
-    index = 0
-    while any(name.startswith(f"{stamp}-{index:03d}_") for name in taken):
-        index += 1
+    prefix = f"{stamp}-"
+    used = [int(name[len(prefix):len(prefix) + 3]) for name in taken
+            if name.startswith(prefix) and name[len(prefix):len(prefix) + 3].isdigit()]
+    index = max(used) + 1 if used else 0
     path = os.path.join(folder, f"{stamp}-{index:03d}_{reason}{ext}")
     files.write_file(path, content)
     for old in entries(root, rel)[:-KEEP]:

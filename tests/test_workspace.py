@@ -167,6 +167,12 @@ def test_history_order_within_one_clock_tick(tmp_path, monkeypatch):
     assert copies == [f"v{i}".encode() for i in range(12)]
     assert open(history.latest(root, "a.py", history.MERGE), "rb").read() == b"v10"
 
+    # Pruning the oldest must not make room for the next copy at the front.
+    monkeypatch.setattr(history, "KEEP", 3)
+    for i in range(12, 18):
+        history.save(root, "b.py", f"v{i}".encode(), history.MERGE)
+    assert [open(p, "rb").read() for p in history.entries(root, "b.py")] == [b"v15", b"v16", b"v17"]
+
 
 def test_history_keeps_newest_copies(tmp_path, monkeypatch):
     monkeypatch.setattr(history, "KEEP", 3)
