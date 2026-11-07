@@ -29,11 +29,16 @@ def save(root: str, rel: str, content: bytes, reason: str) -> str:
     now = time.time()
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now)) + f"-{int(now * 1000) % 1000:03d}"
     ext = os.path.splitext(rel)[1]
+    # Several copies within the same clock tick (Windows' clock is coarse): number them
+    # whatever their reason, so the names still sort in the order they were taken.
+    try:
+        taken = os.listdir(folder)
+    except FileNotFoundError:  # the file's first copy
+        taken = []
     index = 0
-    path = os.path.join(folder, f"{stamp}-{index}_{reason}{ext}")
-    while os.path.exists(path):  # several copies within the same millisecond
+    while any(name.startswith(f"{stamp}-{index:03d}_") for name in taken):
         index += 1
-        path = os.path.join(folder, f"{stamp}-{index}_{reason}{ext}")
+    path = os.path.join(folder, f"{stamp}-{index:03d}_{reason}{ext}")
     files.write_file(path, content)
     for old in entries(root, rel)[:-KEEP]:
         files.remove_file(old)

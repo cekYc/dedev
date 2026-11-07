@@ -158,6 +158,16 @@ def test_meta_dir_is_hidden_from_git(tmp_path):
     assert (tmp_path / ".dedev" / ".gitignore").read_text(encoding="utf-8").strip().endswith("*")
 
 
+def test_history_order_within_one_clock_tick(tmp_path, monkeypatch):
+    monkeypatch.setattr(history.time, "time", lambda: 1_700_000_000.0)  # a coarse clock
+    root = str(tmp_path)
+    for i, reason in enumerate([history.MERGE, history.JOIN, history.MERGE, history.IGNORED] * 3):
+        history.save(root, "a.py", f"v{i}".encode(), reason)
+    copies = [open(p, "rb").read() for p in history.entries(root, "a.py")]
+    assert copies == [f"v{i}".encode() for i in range(12)]
+    assert open(history.latest(root, "a.py", history.MERGE), "rb").read() == b"v10"
+
+
 def test_history_keeps_newest_copies(tmp_path, monkeypatch):
     monkeypatch.setattr(history, "KEEP", 3)
     root = str(tmp_path)
