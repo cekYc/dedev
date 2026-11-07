@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Public repoda yayınlanacak sürüm etiketi (ör. v2.0.1)'
+        description: 'Yayınlanacak, var olan sürüm etiketi (ör. v2.0.2); o etiketin kodu derlenir'
         required: true
 
 permissions:
@@ -25,6 +25,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          # A manual release builds the tag's own commit, not the branch it was started from.
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -35,6 +38,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          # A manual release builds the tag's own commit, not the branch it was started from.
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
@@ -53,6 +59,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          # A manual release builds the tag's own commit, not the branch it was started from.
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -101,13 +110,37 @@ jobs:
           git commit -m "Belgeleri güncelle"
           git push
 
+  # A release only goes out if its tag names the same version as the app and the extension.
+  version:
+    name: Etiket ve sürüm kontrolü
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.check.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # A manual release builds the tag's own commit, not the branch it was started from.
+          ref: ${{ inputs.tag || github.ref }}
+      - id: check
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          app=$(python3 -c "import re; print(re.search(r'__version__ = \"(.+?)\"', open('dedev/__init__.py').read()).group(1))")
+          ext=$(python3 -c "import json; print(json.load(open('vscode/package.json'))['version'])")
+          echo "Etiket: $TAG · uygulama: $app · eklenti: $ext · commit: $(git rev-parse --short HEAD)"
+          if [ "$TAG" != "v$app" ] || [ "$TAG" != "v$ext" ]; then
+            echo "::error::Etiket ($TAG) ile sürümler uyuşmuyor (uygulama $app, eklenti $ext)"
+            exit 1
+          fi
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   release:
     name: GitHub Release (public repo)
-    needs: [windows-exe, vscode-extension, public-docs]
+    needs: [version, windows-exe, vscode-extension, public-docs]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
       - name: Klasörü hazırla
         run: mkdir -p release-assets
       - name: Windows Exe indir
@@ -138,6 +171,8 @@ jobs:
             ilk açılışta kurmayı önerir (`.vsix` yalnızca elle kurmak isteyenler için).
 
             Arkadaşlarla adım adım kullanım: [KULLANIM.md](https://github.com/cekYc/dedev-indir/blob/main/KULLANIM.md)
+
+            <sub>Kaynak commit: `${{ needs.version.outputs.commit }}`</sub>
           files: |
             release-assets/Dedev.exe
             release-assets/Dedev-windows-x64.zip

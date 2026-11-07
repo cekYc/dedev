@@ -166,6 +166,12 @@ async function main() {
   await waitFor("kopyanın geri gelmesi", () => read(path.join(ready.host_root, "pkg", "util.py")) === "x = 1\n");
   step("silinen dosya: soruldu, kopya korundu ve geri getirildi");
 
+  // 8. Sharing from VS Code puts the full invite on the clipboard (not only the code).
+  const invite = `${ready.code}@192.168.1.100:47800,26.12.34.56:47800`;
+  api.commands.announce({ file: "proje", code: ready.code, invite });  // the message waits for a click
+  await waitFor("davetin panoya yazılması", async () => (await vscode.env.clipboard.readText()) === invite);
+  step("VS Code'dan paylaşınca tam davet panoya kopyalandı");
+
   for (const d of vscode.workspace.textDocuments) {
     if (d.isDirty) {
       await vscode.window.showTextDocument(d);

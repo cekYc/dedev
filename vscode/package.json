@@ -2,7 +2,7 @@
   "name": "dedev",
   "displayName": "Dedev",
   "description": "Dedev ile canlı P2P kod paylaşımı: kim hangi dosyada, gelen değişiklikler, bekleyen sürümler, birleştirme ve çakışma ekranı.",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "publisher": "dedev",
   "engines": {
     "vscode": "^1.75.0"

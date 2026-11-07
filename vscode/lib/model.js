@@ -69,6 +69,15 @@ function ghostText(languageId, author, time) {
   return `${open} ${author} az önce güncelledi (${time})${close ? " " + close : ""}`;
 }
 
+/**
+ * What to send friends for a session: the invite (code plus this computer's addresses:
+ * local network, Radmin, Tailscale...) when there is one, else the bare code.
+ * @param {{code: string, invite?: string}} info
+ */
+function inviteText(info) {
+  return info.invite || info.code;
+}
+
 /** @param {number | Date} when */
 function clock(when) {
   const date = when instanceof Date ? when : new Date(when);
@@ -168,6 +177,6 @@ class Model {
 }
 
 module.exports = {
-  Model, PEOPLE, capitalize, clock, ghostText, initial, inside, norm, personIndex, possessive,
-  shiftMarkers,
+  Model, PEOPLE, capitalize, clock, ghostText, initial, inside, inviteText, norm, personIndex,
+  possessive, shiftMarkers,
 };

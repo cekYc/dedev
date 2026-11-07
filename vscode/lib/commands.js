@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const childProcess = require("child_process");
 const vscode = require("vscode");
-const { capitalize, inside, norm, possessive } = require("./model");
+const { capitalize, inside, inviteText, norm, possessive } = require("./model");
 
 function config() {
   return vscode.workspace.getConfiguration("dedev");
@@ -113,10 +113,12 @@ class Commands {
     } else {
       const s = this.session();
       if (s) {
-        items.push({ label: `$(copy) Kodu kopyala (${s.code})`, run: () => this.copyCode(false) });
-        if (s.role === "host") {
-          items.push({ label: "$(globe) Daveti kopyala", description: "farklı ağdan katılım: KOD@ip:port",
+        if (s.role === "host" && s.invite) {
+          items.push({ label: "$(copy) Daveti kopyala", description: "kod ve adresler: arkadaşlarına bunu gönder",
                        run: () => this.copyCode(true) });
+          items.push({ label: `$(symbol-key) Yalnızca kodu kopyala (${s.code})`, run: () => this.copyCode(false) });
+        } else {
+          items.push({ label: `$(copy) Kodu kopyala (${s.code})`, run: () => this.copyCode(false) });
         }
         if (s.level === "pending") {
           items.push({ label: "$(git-merge) Bekleyenleri şimdi uygula",
@@ -170,11 +172,18 @@ class Commands {
 
   /** @param {any} info */
   async announce(info) {
-    await vscode.env.clipboard.writeText(info.code);
+    // The invite works where finding the session by its code alone does not (another network).
+    const text = inviteText(info);
+    await vscode.env.clipboard.writeText(text);
+    if (text === info.code) {
+      vscode.window.showInformationMessage(
+        `Dedev: ${info.file} paylaşılıyor. Kod ${info.code} panoya kopyalandı; arkadaşlarına gönder.`);
+      return;
+    }
     const choice = await vscode.window.showInformationMessage(
-      `Dedev: ${info.file} paylaşılıyor. Kod ${info.code} panoya kopyalandı; arkadaşına gönder.`,
-      "Daveti Kopyala");
-    if (choice) await vscode.env.clipboard.writeText(info.invite || info.code);
+      `Dedev: ${info.file} paylaşılıyor (kod ${info.code}). Davet panoya kopyalandı; ` +
+      "arkadaşlarına gönder.", "Yalnızca Kodu Kopyala");
+    if (choice) await vscode.env.clipboard.writeText(info.code);
   }
 
   async join() {

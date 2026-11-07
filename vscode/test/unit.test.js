@@ -8,7 +8,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { BridgeClient, bridgeFile } = require("../lib/bridge");
-const { Model, capitalize, ghostText, initial, possessive, shiftMarkers } = require("../lib/model");
+const { Model, capitalize, ghostText, initial, inviteText, possessive, shiftMarkers } = require("../lib/model");
 
 test("bridge.json lives where the engine writes it", () => {
   const win = bridgeFile("", { APPDATA: "C:\\Users\\x\\AppData\\Roaming" }, "win32");
@@ -27,6 +27,13 @@ test("Turkish names", () => {
   assert.equal(capitalize("ilker"), "İlker");
   assert.equal(initial("_melih"), "M");
   assert.equal(initial("ışık"), "I");
+});
+
+test("sharing hands out the full invite, the bare code only without one", () => {
+  const invite = "K7QM-2XPA@192.168.1.100:47800,26.12.34.56:47800";
+  assert.equal(inviteText({ code: "K7QM-2XPA", invite }), invite);
+  assert.equal(inviteText({ code: "K7QM-2XPA", invite: "" }), "K7QM-2XPA"); // a guest's session
+  assert.equal(inviteText({ code: "K7QM-2XPA" }), "K7QM-2XPA");
 });
 
 test("ghost text uses the language's comments", () => {
