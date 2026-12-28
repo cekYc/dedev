@@ -242,6 +242,40 @@ def test_host_refuses_hostile_paths(tmp_path, peers):
     assert all(workspace_ok(rel) for rel in host.entries)
 
 
+GIT_HOOKS = (".git/hooks/pre-commit", "GIT~1/hooks/pre-commit", "git~1/hooks/post-checkout")
+
+
+def test_guest_cannot_write_into_the_hosts_git_folder(tmp_path, peers):
+    melih, eray, host_root, my_root, joined = start(peers, tmp_path)
+    make(host_root, {".git/hooks": None})
+    client = eray.client(joined)
+
+    async def ignore_update(msg):  # a hostile guest does not report the file as deleted
+        pass
+    client._on_update = ignore_update
+    for rel in GIT_HOOKS + ("son.txt",):
+        eray.call(client.send({"t": "save", "p": rel, "parent": 0, "content": protocol.pack(b"x")}))
+    wait_until(lambda: read(p(host_root, "son.txt")) == b"x")  # sent last: the others were handled
+    assert os.listdir(p(host_root, ".git/hooks")) == []
+    assert not os.path.exists(p(host_root, "GIT~1/hooks/pre-commit"))
+    host = next(iter(melih.engine.hosted.values()))
+    assert not set(GIT_HOOKS) & set(host.entries)
+
+
+def test_host_cannot_write_into_a_guests_git_folder(tmp_path, peers):
+    melih, eray, host_root, my_root, joined = start(peers, tmp_path)
+    make(my_root, {".git/hooks": None})
+    host = next(iter(melih.engine.hosted.values()))
+    guest = next(peer for cid, peer in host.peers.items() if cid != host.owner_cid)
+    for rel in GIT_HOOKS + ("son.txt",):
+        melih.engine.loop.call_soon_threadsafe(guest.send, {
+            "t": "update", "p": rel, "ver": 1, "parent": 0, "author": "melih",
+            "content": protocol.pack(b"x"), "yours": False})
+    wait_until(lambda: read(p(my_root, "son.txt")) == b"x")
+    assert os.listdir(p(my_root, ".git/hooks")) == []
+    assert not os.path.exists(p(my_root, "GIT~1/hooks/pre-commit"))
+
+
 def workspace_ok(rel):
     from dedev.workspace import valid_rel
     return valid_rel(rel)

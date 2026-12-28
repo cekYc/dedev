@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import tarfile
 
 from . import files, ignore
@@ -22,6 +23,17 @@ MAX_TOTAL_SIZE = 256 * 1024 * 1024
 _RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
 _BAD_CHARS = set('<>:"\\|?*')
 
+# Other names that open .git and .dedev on some disks: Windows short names (GIT~1, or
+# GI7EB3~1 when many names collide) and names with invisible characters (macOS, HFS+).
+_SHORT_META = re.compile(r"(?:git|gi[0-9a-f]{4}|dedev|de[0-9a-f]{4})~[0-9]+", re.IGNORECASE)
+_INVISIBLE = dict.fromkeys([*range(0x200C, 0x2010), *range(0x202A, 0x202F),
+                            *range(0x206A, 0x2070), 0xFEFF])
+
+
+def _is_meta(part: str) -> bool:
+    """``part`` names the .git or .dedev folder, also under one of its other names."""
+    return part.translate(_INVISIBLE).lower() in ignore.NEVER or bool(_SHORT_META.fullmatch(part))
+
 
 def valid_rel(rel) -> bool:
     """A relative session path that is safe and portable ("src/a.py")."""
@@ -32,7 +44,7 @@ def valid_rel(rel) -> bool:
             return False  # Windows silently drops trailing dots and spaces
         if any(c in _BAD_CHARS or ord(c) < 32 for c in part):
             return False
-        if part.split(".")[0].upper() in _RESERVED or part.lower() in ignore.NEVER:
+        if part.split(".")[0].upper() in _RESERVED or _is_meta(part):
             return False
     return True
 
@@ -53,10 +65,13 @@ def rel_path(root: str, path: str) -> str | None:
 
 
 def is_inside(root: str, path: str) -> bool:
-    """``path`` is inside ``root`` even after resolving links (so writing it is safe)."""
+    """Writing ``path`` is safe: even after resolving links and short names it is inside
+    ``root`` and not in a .git or .dedev folder there."""
     real_root = os.path.normcase(os.path.realpath(root))
     real = os.path.normcase(os.path.realpath(path))
-    return real.startswith(real_root.rstrip(os.sep) + os.sep)
+    prefix = real_root.rstrip(os.sep) + os.sep
+    return real.startswith(prefix) and not any(
+        part.lower() in ignore.NEVER for part in real[len(prefix):].split(os.sep))
 
 
 def meta_dir(root: str, *parts: str) -> str:

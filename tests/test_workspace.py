@@ -55,6 +55,10 @@ def test_rules_of_a_subfolder_apply_only_there():
     ("a\\b", False), ("a:b", False), ("aux.c", False), ("COM1", False), ("a.", False),
     ("a ", False), (".git/config", False), ("x/.git/HEAD", False), (".dedev/gelen/a.py", False),
     ("a\x01b", False), (None, False), ("x" * 1100, False),
+    # other names of .git and .dedev: Windows short names, invisible characters (HFS+)
+    ("GIT~1/hooks/pre-commit", False), ("git~2", False), ("sub/GI7EB3~1/config", False),
+    ("DEDEV~1/history", False), ("DE12AF~1/x", False), (".g\u200cit/config", False),
+    ("git~1.txt", True), ("digit~1/a.py", True), ("PROGRA~1/a.py", True),
 ])
 def test_valid_rel(rel, ok):
     assert workspace.valid_rel(rel) == ok
@@ -123,6 +127,18 @@ def test_scanner_skips_links(tmp_path):
     assert workspace.is_inside(str(root), str(root / "new" / "x.txt"))
 
 
+def test_nothing_is_written_into_git_or_dedev_folders(tmp_path):
+    root = str(tmp_path)
+    make_tree(root, {".git/hooks/": None, ".dedev/history/": None, "src/": None})
+    for rel in (".git/hooks/pre-commit", ".git/config", ".dedev/history/x"):
+        assert not workspace.is_inside(root, workspace.local_path(root, rel))
+    for rel in ("src/a.py", ".gitignore", ".github/ci.yml", "git/config"):
+        assert workspace.is_inside(root, workspace.local_path(root, rel))
+    for alias in ("GIT~1", "DEDEV~1"):  # only where the disk makes short names
+        if os.path.isdir(os.path.join(root, alias)):
+            assert not workspace.is_inside(root, os.path.join(root, alias, "x"))
+
+
 def test_unportable_names_are_skipped(tmp_path):
     if os.name == "nt":
         pytest.skip("such names cannot even be created on Windows")
@@ -145,7 +161,7 @@ def test_read_tree(tmp_path, monkeypatch):
 def test_snapshot_roundtrip_and_rejects():
     items = [("a.py", b"print(1)\n"), ("src/ç/b.txt", b"\x00bin"), ("empty.txt", b"")]
     assert workspace.unpack_snapshot(workspace.pack_snapshot(items)) == dict(items)
-    for bad in ("../evil", "/abs", "a\\b", ".git/config"):
+    for bad in ("../evil", "/abs", "a\\b", ".git/config", "GIT~1/config"):
         with pytest.raises(ValueError):
             workspace.unpack_snapshot(workspace.pack_snapshot([(bad, b"x")]))
     with pytest.raises(ValueError):
