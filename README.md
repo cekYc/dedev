@@ -226,6 +226,10 @@ Ayarlar, günlük dosyası ve köprü bilgisi `%APPDATA%\Dedev\` klasöründedir
 
 ## Sınırlamalar
 
+- **Gizli dosyalar:** `.env`, anahtar ve parola dosyaları kendiliğinden dışarıda bırakılmaz.
+  `.gitignore` ya da `.dedevignore` içinde değillerse klasörle birlikte paylaşılırlar.
+- **Kodu gizli tut:** Şifreleme anahtarları oturum kodundan türetilir. Ağ trafiğini kaydeden biri
+  kodu sonradan öğrenirse o kaydı çözebilir; kodu herkese açık yerlerde paylaşma.
 - Oturum, paylaşan kişinin uygulaması açık olduğu sürece yaşar. Paylaşan çıkarsa oturum
   herkes için biter; dosyalar herkesin bilgisayarında kalır.
 - Bir klasörde en fazla 20.000 dosya ve toplam 256 MB; tek dosya en fazla 10 MB (daha büyükleri
@@ -269,3 +273,8 @@ DEDEV_PYTHON=python node vscode/test/integration/run.js   # gerçek VS Code içi
 | `dedev/cli.py` | Konsol modu |
 | `vscode/` | VS Code eklentisi (durum çubuğu, rozetler, satır efektleri, CodeLens, birleştirme ekranı) |
 | `tools/build_vsix.py` | Eklentiyi Node.js olmadan `.vsix` olarak paketler |
+
+## Lisans
+
+Dedev [MIT lisansıyla](LICENSE) dağıtılır. `Dedev.exe` içindeki diğer yazılımlar (LGPLv3 lisanslı
+pystray dahil) için: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
